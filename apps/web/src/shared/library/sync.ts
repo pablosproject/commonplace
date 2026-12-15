@@ -1,21 +1,25 @@
 import {
   decryptSyncLibrary,
+  decryptSyncProgress,
   encryptSyncLibrary,
+  encryptSyncProgress,
   LIBRARY_SYNC_MAX_BODY_BYTES,
   LIBRARY_SYNC_PATH,
+  PROGRESS_SYNC_PATH,
   type Recap,
+  type SyncProgress,
   syncEnvelopeSchema,
   syncRevisionSchema,
   syncSecretSchema,
   toBase64Url,
 } from "@commonplace/video-util";
 import { z } from "zod";
+import type { PlaybackReport } from "../recap/types";
 import type { LibraryStorage } from "./storage";
 
 const PAIRING_KEY = "commonplace.library-sync.v1";
 const pairingSchema = z.tuple([syncSecretSchema, syncSecretSchema]);
 
-type RemoteLibrary = { revision: string | null; recaps: readonly Recap[] };
 type SyncState =
   | { status: "off" }
   | { status: "ready" | "syncing" | "synced" | "error"; pairing: string };
@@ -25,13 +29,14 @@ export const syncMessages = {
   ready: "This browser is connected.",
   syncing: "Syncing recaps… Keep this tab open.",
   synced: "Save synced.",
-  error: "Could not sync recaps. Your local copies are still available.",
+  error: "Could not sync this browser. Your local copies are still available.",
 };
 
 export class LibrarySync {
   private state: SyncState = { status: "off" };
   private listeners = new Set<() => void>();
   private tail = Promise.resolve(false);
+  private progressTail = Promise.resolve();
 
   constructor(private library: LibraryStorage) {}
 
@@ -63,6 +68,24 @@ export class LibrarySync {
     this.publish({ status: "syncing", pairing });
     this.tail = this.syncAfter(this.tail, pairing, recap);
     return this.tail;
+  }
+
+  get connected() {
+    return this.currentPairing() !== null;
+  }
+
+  reportProgress(videoId: string, report: PlaybackReport) {
+    const pairing = this.currentPairing();
+    if (!pairing || !this.library.hasRecap(videoId)) {
+      return;
+    }
+
+    this.progressTail = this.publishProgress(
+      this.progressTail,
+      pairing,
+      videoId,
+      report,
+    );
   }
 
   private currentPairing() {
@@ -104,21 +127,46 @@ export class LibrarySync {
 
     try {
       const [capability, key] = pairingSchema.parse(pairing.split("."));
-      const headers = { Authorization: `Bearer ${capability}` };
-      const remote = await readRemote(headers, key);
+      const [library, progress] = await Promise.allSettled([
+        readRemote(LIBRARY_SYNC_PATH, capability, key, decryptSyncLibrary),
+        recap
+          ? undefined
+          : readRemote(
+              PROGRESS_SYNC_PATH,
+              capability,
+              key,
+              decryptSyncProgress,
+            ),
+      ]);
 
       if (this.currentPairing() !== pairing) {
         return false;
       }
 
-      this.library.importMissingRecaps(remote.recaps);
+      const remote = library.status === "fulfilled" ? library.value : undefined;
+      const recaps = remote?.payload ?? [];
+      this.library.importSyncedRecaps(
+        recaps,
+        progress.status === "fulfilled" ? progress.value?.payload : undefined,
+      );
+
+      if (library.status === "rejected" || progress.status === "rejected") {
+        this.publish({ status: "error", pairing });
+        return false;
+      }
 
       if (recap) {
-        const recaps = remote.recaps.filter(
+        const updated = recaps.filter(
           (item) => item.video.id !== recap.video.id,
         );
-        recaps.push(recap);
-        await publishRemote(headers, key, remote.revision, recaps);
+        updated.push(recap);
+        const envelope = await encryptSyncLibrary(updated, key);
+        await publishRemote(
+          LIBRARY_SYNC_PATH,
+          capability,
+          remote?.revision,
+          envelope,
+        );
       }
 
       this.publish({ status: recap ? "synced" : "ready", pairing });
@@ -128,61 +176,109 @@ export class LibrarySync {
       return false;
     }
   }
+
+  private async publishProgress(
+    previous: Promise<void>,
+    pairing: string,
+    videoId: string,
+    { progress, intent }: PlaybackReport,
+  ) {
+    await previous;
+
+    if (this.currentPairing() !== pairing || !this.library.hasRecap(videoId)) {
+      return;
+    }
+
+    try {
+      const [capability, key] = pairingSchema.parse(pairing.split("."));
+      const remote = await readRemote(
+        PROGRESS_SYNC_PATH,
+        capability,
+        key,
+        decryptSyncProgress,
+      );
+      const positions: SyncProgress = remote?.payload ?? {};
+      if (
+        intent === "progress" &&
+        positions[videoId]?.sessionId !== progress.sessionId
+      ) {
+        return;
+      }
+
+      const envelope = await encryptSyncProgress(
+        { ...positions, [videoId]: progress },
+        key,
+      );
+      if (this.currentPairing() === pairing && this.library.hasRecap(videoId)) {
+        await publishRemote(
+          PROGRESS_SYNC_PATH,
+          capability,
+          remote?.revision,
+          envelope,
+        );
+      }
+    } catch {
+      return;
+    }
+  }
 }
 
 function newSecret() {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-async function readRemote(
-  headers: Record<string, string>,
+async function readRemote<T>(
+  path: string,
+  capability: string,
   key: string,
-): Promise<RemoteLibrary> {
-  const response = await fetch(LIBRARY_SYNC_PATH, {
-    headers,
+  decrypt: (data: string, key: string) => Promise<T>,
+) {
+  const response = await fetch(path, {
+    headers: { Authorization: `Bearer ${capability}` },
     credentials: "omit",
     redirect: "error",
+    signal: AbortSignal.timeout(5000),
   });
 
   if (response.status === 204) {
-    return { revision: null, recaps: [] };
+    return undefined;
   }
 
-  if (!response.ok) {
-    throw new Error("Could not read the synced library");
+  if (response.status !== 200) {
+    throw new Error("Could not read the synced payload");
   }
 
   const revision = syncRevisionSchema.parse(response.headers.get("ETag"));
   const { data } = syncEnvelopeSchema.parse(await response.json());
-  const recaps = await decryptSyncLibrary(data, key);
-  return { revision, recaps };
+  return { revision, payload: await decrypt(data, key) };
 }
 
 async function publishRemote(
-  headers: Record<string, string>,
-  key: string,
-  revision: string | null,
-  recaps: readonly Recap[],
+  path: string,
+  capability: string,
+  revision: string | undefined,
+  envelope: { data: string },
 ) {
-  const body = JSON.stringify(await encryptSyncLibrary(recaps, key));
+  const body = JSON.stringify(envelope);
   if (body.length > LIBRARY_SYNC_MAX_BODY_BYTES) {
-    throw new Error("Synced library is too large");
+    throw new Error("Synced payload is too large");
   }
 
-  const response = await fetch(LIBRARY_SYNC_PATH, {
+  const response = await fetch(path, {
     method: "PUT",
     headers: {
-      ...headers,
+      Authorization: `Bearer ${capability}`,
       "Content-Type": "application/json",
       ...(revision ? { "If-Match": revision } : { "If-None-Match": "*" }),
     },
     body,
     credentials: "omit",
     redirect: "error",
+    signal: AbortSignal.timeout(5000),
   });
 
   if (response.status !== 204) {
-    throw new Error("Could not publish the synced library");
+    throw new Error("Could not publish the synced payload");
   }
 
   syncRevisionSchema.parse(response.headers.get("ETag"));

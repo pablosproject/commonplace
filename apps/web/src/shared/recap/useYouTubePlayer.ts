@@ -1,7 +1,15 @@
 import { useEffect, useRef } from "react";
-import type { SeekRequest } from "./types";
+import type { ReportPlayback, SeekRequest } from "./types";
 
-const ACTIVE_SYNC_INTERVAL_MS = 500;
+const PLAYBACK_POLL_MS = 500;
+const PROGRESS_INTERVAL_MS = 30_000;
+const SEEK_EVENT_WINDOW_MS = 5_000;
+const UNSTARTED = -1;
+const ENDED = 0;
+const PLAYING = 1;
+const PAUSED = 2;
+const BUFFERING = 3;
+const CUED = 5;
 
 type YouTubePlayer = {
   destroy?: () => void;
@@ -15,13 +23,15 @@ type YouTubePlayerOptions = {
   playerVars: Record<string, string | number>;
   events: {
     onReady: () => void;
-    onStateChange: () => void;
+    onStateChange: (event: { data: number }) => void;
+    onAutoplayBlocked: () => void;
   };
 };
 
 type UseYouTubePlayerOptions = {
   elementId: string;
   onPlaybackTime: (seconds: number) => void;
+  onSyncProgress?: ReportPlayback;
   seekRequest: SeekRequest;
   startAtSeconds: number;
   videoId: string;
@@ -44,58 +54,183 @@ let youtubeApiPromise: Promise<void> | null = null;
 export function useYouTubePlayer({
   elementId,
   onPlaybackTime,
+  onSyncProgress,
   seekRequest,
   startAtSeconds,
   videoId,
 }: UseYouTubePlayerOptions) {
-  const playerRef = useRef<YouTubePlayer | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
+  const seekWhenReady = useRef<((seconds: number) => void) | null>(null);
+  const pendingSeek = useRef<number | null>(null);
+  const progressReporter = useRef(onSyncProgress);
+  const session = useRef<{
+    sessionId: string;
+    positionSeconds: number;
+    sentAt: number;
+  } | null>(null);
+
+  useEffect(() => {
+    progressReporter.current = onSyncProgress;
+    if (!onSyncProgress) {
+      session.current = null;
+    }
+  }, [onSyncProgress]);
 
   useEffect(() => {
     let cancelled = false;
-    let syncTimer: number | null = null;
+    let player: YouTubePlayer | undefined;
+    let pollTimer: number | undefined;
+    let playerState = UNSTARTED;
+    let hasPlayed = false;
+    let inPlayback = false;
+    let appSeek:
+      | { status: "starting"; expiresAt: number }
+      | { status: "buffering" }
+      | undefined;
+
+    function publishLocalTime() {
+      if (!hasPlayed) {
+        return;
+      }
+
+      const seconds = player?.getCurrentTime?.();
+      if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
+        return;
+      }
+
+      onPlaybackTime(seconds);
+      return seconds;
+    }
+
+    function reportChangedPosition(seconds: number, now: number) {
+      const active = session.current;
+      if (!active) {
+        return;
+      }
+
+      const positionSeconds = Math.floor(seconds);
+      if (active.positionSeconds === positionSeconds) {
+        return;
+      }
+
+      const progress = { sessionId: active.sessionId, positionSeconds };
+      progressReporter.current?.({ progress, intent: "progress" });
+      session.current = { ...progress, sentAt: now };
+    }
+
+    function trackState(data: number) {
+      if (cancelled) {
+        return;
+      }
+
+      playerState = data;
+      const now = performance.now();
+      const fromAppSeek =
+        appSeek?.status === "buffering" ||
+        (appSeek?.status === "starting" && now < appSeek.expiresAt);
+      if (data === PLAYING) {
+        hasPlayed = true;
+        appSeek = undefined;
+      } else if (data === BUFFERING && fromAppSeek) {
+        appSeek = { status: "buffering" };
+      }
+
+      const seconds = publishLocalTime();
+      if (data === PLAYING) {
+        const report = progressReporter.current;
+        if (!fromAppSeek && !inPlayback && report) {
+          const progress = {
+            sessionId: crypto.randomUUID(),
+            positionSeconds: Math.floor(seconds ?? startAtSeconds),
+          };
+          session.current = { ...progress, sentAt: now };
+          report({ progress, intent: "play" });
+        }
+
+        inPlayback = true;
+      } else if (
+        data === PAUSED ||
+        data === ENDED ||
+        data === CUED ||
+        data === UNSTARTED
+      ) {
+        if (!fromAppSeek && data === PAUSED && seconds !== undefined) {
+          reportChangedPosition(seconds, now);
+        }
+
+        inPlayback = false;
+        session.current = null;
+        if (fromAppSeek) {
+          appSeek = {
+            status: "starting",
+            expiresAt: now + SEEK_EVENT_WINDOW_MS,
+          };
+        }
+      }
+    }
 
     loadYouTubeApi().then(() => {
       if (cancelled || !window.YT) {
         return;
       }
 
-      playerRef.current = new window.YT.Player(elementId, {
+      player = new window.YT.Player(elementId, {
         videoId,
         playerVars: {
           ...(startAtSeconds > 0 ? { start: Math.floor(startAtSeconds) } : {}),
           rel: 0,
           modestbranding: 1,
           playsinline: 1,
+          autoplay: 0,
         },
         events: {
           onReady: () => {
-            syncTimer = window.setInterval(() => {
-              const currentTime = playerRef.current?.getCurrentTime?.();
+            if (cancelled) {
+              return;
+            }
 
-              if (
-                typeof currentTime === "number" &&
-                !Number.isNaN(currentTime)
-              ) {
-                onPlaybackTime(currentTime);
+            seekWhenReady.current = (seconds) => {
+              if (!player?.seekTo) {
+                return;
               }
-            }, ACTIVE_SYNC_INTERVAL_MS);
 
-            const pendingSeek = pendingSeekRef.current;
+              const startsPlayback = !inPlayback;
+              if (startsPlayback) {
+                appSeek = {
+                  status: "starting",
+                  expiresAt: performance.now() + SEEK_EVENT_WINDOW_MS,
+                };
+              }
 
-            if (
-              pendingSeek !== null &&
-              seekPlayer(playerRef.current, pendingSeek)
-            ) {
-              pendingSeekRef.current = null;
+              player.seekTo(seconds, true);
+              if (startsPlayback) {
+                player.playVideo?.();
+              }
+            };
+
+            if (pendingSeek.current !== null) {
+              seekWhenReady.current(pendingSeek.current);
+              pendingSeek.current = null;
             }
+
+            pollTimer = window.setInterval(() => {
+              const seconds = publishLocalTime();
+              if (
+                seconds === undefined ||
+                playerState !== PLAYING ||
+                !session.current
+              ) {
+                return;
+              }
+
+              const now = performance.now();
+              if (now - session.current.sentAt >= PROGRESS_INTERVAL_MS) {
+                reportChangedPosition(seconds, now);
+              }
+            }, PLAYBACK_POLL_MS);
           },
-          onStateChange: () => {
-            const currentTime = playerRef.current?.getCurrentTime?.();
-
-            if (typeof currentTime === "number" && !Number.isNaN(currentTime)) {
-              onPlaybackTime(currentTime);
-            }
+          onStateChange: ({ data }) => trackState(data),
+          onAutoplayBlocked: () => {
+            appSeek = undefined;
           },
         },
       });
@@ -103,13 +238,13 @@ export function useYouTubePlayer({
 
     return () => {
       cancelled = true;
-
-      if (syncTimer !== null) {
-        window.clearInterval(syncTimer);
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer);
       }
 
-      playerRef.current?.destroy?.();
-      playerRef.current = null;
+      player?.destroy?.();
+      seekWhenReady.current = null;
+      session.current = null;
     };
   }, [elementId, onPlaybackTime, startAtSeconds, videoId]);
 
@@ -118,8 +253,10 @@ export function useYouTubePlayer({
       return;
     }
 
-    if (!seekPlayer(playerRef.current, seekRequest.seconds)) {
-      pendingSeekRef.current = seekRequest.seconds;
+    if (seekWhenReady.current) {
+      seekWhenReady.current(seekRequest.seconds);
+    } else {
+      pendingSeek.current = seekRequest.seconds;
     }
   }, [seekRequest]);
 }
@@ -149,15 +286,4 @@ function loadYouTubeApi() {
   }
 
   return youtubeApiPromise;
-}
-
-function seekPlayer(player: YouTubePlayer | null, seconds: number) {
-  if (!player?.seekTo) {
-    return false;
-  }
-
-  player.seekTo(seconds, true);
-  player.playVideo?.();
-
-  return true;
 }

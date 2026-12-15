@@ -2,10 +2,15 @@ export { decodePreviewHash, encodePreview } from "./preview-link.js";
 export { toBase64Url } from "./link-encoding.js";
 export {
   decryptSyncLibrary,
+  decryptSyncProgress,
   encryptSyncLibrary,
+  encryptSyncProgress,
   LIBRARY_SYNC_MAX_BODY_BYTES,
   LIBRARY_SYNC_PATH,
   LIBRARY_SYNC_RESOURCE,
+  PROGRESS_SYNC_PATH,
+  PROGRESS_SYNC_RESOURCE,
+  type SyncProgress,
   syncEnvelopeSchema,
   syncRevisionSchema,
   syncSecretSchema,

@@ -1,8 +1,15 @@
-import type { Recap } from "@commonplace/video-util";
+import type { Recap, SyncProgress } from "@commonplace/video-util";
 
 export type { Recap };
 export type RecapPoint = Recap["highlights"][number];
 export type RecapSection = Recap["sections"][number];
+
+export type PlaybackReport = {
+  progress: SyncProgress[string];
+  intent: "play" | "progress";
+};
+
+export type ReportPlayback = (report: PlaybackReport) => void;
 
 export type SeekRequest = {
   seconds: number;

@@ -2,6 +2,7 @@ import {
   createShortLinkRequestSchema,
   invalidateShortLinkRequestSchema,
   LIBRARY_SYNC_RESOURCE,
+  PROGRESS_SYNC_RESOURCE,
   SHORT_LINK_DEFAULT_TTL_SECONDS,
   SHORT_LINK_MAX_BODY_BYTES,
   shortLinkIdSchema,
@@ -9,7 +10,7 @@ import {
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { rateLimit } from "./rateLimit";
-import { librarySync } from "./librarySync";
+import { syncPayload } from "./librarySync";
 import {
   createShortLink,
   invalidateShortLink,
@@ -115,5 +116,6 @@ api.post("/r/:id/invalidate", rateLimit("READ_LIMITER"), async (c) => {
   return c.body(null, 204);
 });
 
-api.route(LIBRARY_SYNC_RESOURCE, librarySync);
+api.route(LIBRARY_SYNC_RESOURCE, syncPayload("library"));
+api.route(PROGRESS_SYNC_RESOURCE, syncPayload("progress"));
 api.all("*", (c) => c.json(notFound, 404));

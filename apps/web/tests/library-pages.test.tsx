@@ -6,20 +6,18 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   decodePreviewHash,
   decryptSyncLibrary,
   LIBRARY_SYNC_PATH,
+  PROGRESS_SYNC_PATH,
   syncEnvelopeSchema,
   type Recap,
 } from "@commonplace/video-util";
-import { App } from "../src/App";
 import { loadSharedRecap, invalidateLink } from "../src/shared/sharing/api";
 import { LibraryStorage } from "../src/shared/library/storage";
 import {
@@ -30,6 +28,7 @@ import {
   shareKey,
   source,
 } from "./library-fixtures";
+import { openLibraryPage as open } from "./render-library-page";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
@@ -104,16 +103,6 @@ const writeText = vi.fn(async (_text: string) => {});
 const path = source.url;
 const adminPath = `${path}&m=${adminSource.management.ownerSecret}`;
 
-function open(url: string) {
-  window.dispatchEvent(
-    new StorageEvent("storage", { key: "commonplace.library.v1" }),
-  );
-  return render(
-    <MemoryRouter initialEntries={[url]}>
-      <App />
-    </MemoryRouter>,
-  );
-}
 async function options() {
   const trigger = await screen.findByRole("button", {
     name: /^(Save recap|Saved recap options)$/,
@@ -210,7 +199,10 @@ test("an unlinked save sends nothing; an opted-in management save syncs only the
   const collection = open("/saved");
   fireEvent.click(screen.getByRole("button", { name: "Enable recap sync" }));
   await screen.findByText("This browser is connected.");
-  expect(fetchSync).toHaveBeenCalledTimes(1);
+  expect(fetchSync.mock.calls.map(([url]) => url)).toEqual([
+    LIBRARY_SYNC_PATH,
+    PROGRESS_SYNC_PATH,
+  ]);
   const pairing =
     screen.getByDisplayValue(/^http.*#sync=/).getAttribute("value") ?? "";
   const [capability, key] = new URL(pairing).hash

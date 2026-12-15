@@ -35,7 +35,7 @@ import {
   WatchLink,
 } from "./RecapView.styles";
 import { buildChapters, collectTimepoints, findActiveTime } from "./timepoints";
-import type { Recap, SeekRequest } from "./types";
+import type { Recap, ReportPlayback, SeekRequest } from "./types";
 import { useFollowActivePoint } from "./useFollowActivePoint";
 import { useNotesResize } from "./useNotesResize";
 
@@ -48,6 +48,7 @@ type RecapViewProps = {
   recap: Recap;
   savedRecap?: SavedRecap;
   onPlaybackTime?: (seconds: number) => void;
+  onSyncProgress?: ReportPlayback;
 };
 
 export function RecapView({
@@ -57,6 +58,7 @@ export function RecapView({
   recap,
   savedRecap,
   onPlaybackTime,
+  onSyncProgress,
 }: RecapViewProps) {
   const initialStartAt = useRef(savedRecap?.positionSeconds ?? 0);
   const [playbackSeconds, setPlaybackSeconds] = useState(
@@ -184,6 +186,7 @@ export function RecapView({
             youtubeVideoId={recap.video.id}
             onFloatingChange={setIsPlayerFloating}
             onPlaybackTime={handlePlaybackTime}
+            onSyncProgress={onSyncProgress}
           >
             <PlaybackPanel
               activeTime={activeTime}

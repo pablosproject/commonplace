@@ -1,8 +1,11 @@
 import {
   decryptSyncLibrary,
+  decryptSyncProgress,
   encryptSyncLibrary,
+  encryptSyncProgress,
   LIBRARY_SYNC_MAX_BODY_BYTES,
   LIBRARY_SYNC_PATH,
+  PROGRESS_SYNC_PATH,
   syncEnvelopeSchema,
   toBase64Url,
   validRecapSchema,
@@ -98,6 +101,78 @@ test("requires an expected revision and preserves the winning write", async () =
   expect((await request(capability)).headers.get("ETag")).toBe(latest);
 });
 
+test("progress updates keep their own revision and do not rewrite the library in R2", async () => {
+  const capability = newSecret();
+  const key = newSecret();
+  const create = { "If-None-Match": "*" };
+  const library = await encryptSyncLibrary([recap], key);
+  const saved = await request(capability, create, JSON.stringify(library));
+  expect(saved.status).toBe(204);
+  expect(
+    (await request(capability, {}, undefined, PROGRESS_SYNC_PATH)).status,
+  ).toBe(204);
+
+  const sessionId = crypto.randomUUID();
+  const play = await encryptSyncProgress(
+    { [recap.video.id]: { sessionId, positionSeconds: 30 } },
+    key,
+  );
+  const started = await request(
+    capability,
+    create,
+    JSON.stringify(play),
+    PROGRESS_SYNC_PATH,
+  );
+  expect(started.status).toBe(204);
+  const revision = started.headers.get("ETag") ?? "";
+  const position = { [recap.video.id]: { sessionId, positionSeconds: 66 } };
+  const latest = await encryptSyncProgress(position, key);
+  expect(
+    (
+      await request(
+        capability,
+        { "If-Match": revision },
+        JSON.stringify(latest),
+        PROGRESS_SYNC_PATH,
+      )
+    ).status,
+  ).toBe(204);
+  expect(
+    (
+      await request(
+        capability,
+        { "If-Match": revision },
+        JSON.stringify(play),
+        PROGRESS_SYNC_PATH,
+      )
+    ).status,
+  ).toBe(412);
+
+  const read = await request(capability, {}, undefined, PROGRESS_SYNC_PATH);
+  const { data } = syncEnvelopeSchema.parse(await read.json());
+  expect(await decryptSyncProgress(data, key)).toEqual(position);
+  await expect(decryptSyncLibrary(data, key)).rejects.toThrow();
+  await expect(decryptSyncProgress(library.data, key)).rejects.toThrow();
+  expect(
+    (await request(newSecret(), {}, undefined, PROGRESS_SYNC_PATH)).status,
+  ).toBe(204);
+
+  const { LIBRARY_SYNC } = await server.getWorker<Cloudflare.DevEnv>().getEnv();
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(capability),
+  );
+  const group = toBase64Url(new Uint8Array(digest));
+  const [storedLibrary, storedProgress] = await Promise.all([
+    LIBRARY_SYNC.get(`v1/library/${group}`),
+    LIBRARY_SYNC.get(`v1/progress/${group}`),
+  ]);
+  expect(storedLibrary?.httpEtag).toBe(saved.headers.get("ETag"));
+  expect(await storedLibrary?.text()).toContain(library.data);
+  expect(storedProgress?.httpEtag).toBe(read.headers.get("ETag"));
+  expect(await storedProgress?.text()).toContain(latest.data);
+});
+
 function newSecret() {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
@@ -106,8 +181,9 @@ function request(
   capability: string,
   conditions: Record<string, string> = {},
   body?: string,
+  path = LIBRARY_SYNC_PATH,
 ) {
-  return server.fetch(LIBRARY_SYNC_PATH, {
+  return server.fetch(path, {
     method: body === undefined ? "GET" : "PUT",
     headers: {
       Authorization: `Bearer ${capability}`,

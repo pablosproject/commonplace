@@ -3,6 +3,7 @@ import {
   shortLinkIdSchema,
   validRecapSchema,
   type Recap,
+  type SyncProgress,
 } from "@commonplace/video-util";
 import { z } from "zod";
 
@@ -164,13 +165,26 @@ export class LibraryStorage {
     return { status: "saved", recap };
   }
 
-  importMissingRecaps(recaps: readonly Recap[]) {
+  hasRecap(videoId: string) {
+    return this.entries.has(videoId);
+  }
+
+  importSyncedRecaps(recaps: readonly Recap[], progress: SyncProgress = {}) {
     this.assertReadable();
+
     let next: Map<string, SavedRecap> | undefined;
     for (const recap of recaps) {
       if (!(next ?? this.entries).has(recap.video.id)) {
         next ??= new Map(this.entries);
         next.set(recap.video.id, { recap, managementMatchesRecap: false });
+      }
+    }
+
+    for (const [videoId, { positionSeconds }] of Object.entries(progress)) {
+      const entry = (next ?? this.entries).get(videoId);
+      if (entry && entry.positionSeconds !== positionSeconds) {
+        next ??= new Map(this.entries);
+        next.set(videoId, { ...entry, positionSeconds });
       }
     }
 
