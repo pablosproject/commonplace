@@ -11,7 +11,7 @@
     "herdr": "./herdr-dev.sh",
     "dev:herdr": "./herdr-dev.sh",
     "dev:web": "npm run dev -w @commonplace/web",
-    "dev:worker": "npm run build -w @commonplace/web && npm run dev -w @commonplace/worker",
+    "dev:worker": "VITE_LIBRARY_SYNC=1 npm run build -w @commonplace/web && npm run dev -w @commonplace/worker",
     "build": "npm run build -w @commonplace/video-util && npm run build -w @commonplace/web && npm run build -w commonplace-cli",
     "check": "npm run build -w @commonplace/video-util && npm run check -w @commonplace/video-util && npm run check -w @commonplace/web && npm run check -w @commonplace/worker && npm run check -w commonplace-cli",
     "format": "prettier --write .",

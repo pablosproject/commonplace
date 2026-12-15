@@ -14,7 +14,10 @@ import {
   Wrapper,
 } from "./Library.styles";
 import { LOCAL_STORAGE_NOTICE, sameRecap, type WebRecap } from "./storage";
+import { syncMessages } from "./sync";
 import { useLibrary } from "./useLibrary";
+
+type Notice = { text: string; sync?: "syncing" | "synced" | "error" };
 
 export function RecapActions({
   webRecap,
@@ -32,7 +35,7 @@ export function RecapActions({
     null,
   );
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const entry = entries.find((item) => item.recap.video.id === recap.video.id);
   const savedManagement = entry?.management;
   const hasManagement = Boolean(
@@ -53,31 +56,43 @@ export function RecapActions({
     : undefined;
 
   useEffect(() => {
-    if (!notice) {
+    if (!notice || notice.sync === "syncing") {
       return;
     }
 
-    const timeout = window.setTimeout(() => setNotice(""), 5000);
+    const timeout = window.setTimeout(() => setNotice(null), 5000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  function save(replace = false) {
+  async function save(replace = false) {
     setError("");
     try {
       const result = actions.save(
         { recap, ...(management ? { management } : {}) },
         replace,
       );
-      if (result === "replacement-required") {
+      if (result.status === "replacement-required") {
         setConfirmation("replace");
-      } else {
-        setConfirmation(null);
-        setOpen(false);
-        triggerRef.current?.focus();
-        setNotice(
-          management
-            ? "Recap and administrator access saved in this browser."
-            : "Recap saved in this browser.",
+        return;
+      }
+
+      setConfirmation(null);
+      setOpen(false);
+      triggerRef.current?.focus();
+      const savedNotice: Notice = {
+        text: management
+          ? "Recap and administrator access saved in this browser."
+          : "Recap saved in this browser.",
+        sync: result.sync ? "syncing" : undefined,
+      };
+      setNotice(savedNotice);
+
+      if (result.sync) {
+        const synced = await result.sync;
+        setNotice((current) =>
+          current === savedNotice
+            ? { ...savedNotice, sync: synced ? "synced" : "error" }
+            : current,
         );
       }
     } catch {
@@ -97,9 +112,9 @@ export function RecapActions({
       if (local) {
         navigate("/saved");
       } else {
-        setNotice(
-          "Removed from this browser. Links have not been invalidated.",
-        );
+        setNotice({
+          text: "Removed from this browser. Links have not been invalidated.",
+        });
       }
     } catch {
       setError("Could not remove this recap. Browser storage is unavailable.");
@@ -114,7 +129,9 @@ export function RecapActions({
     setError("");
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setNotice("Reader link copied. Administrator access is not included.");
+      setNotice({
+        text: "Reader link copied. Administrator access is not included.",
+      });
     } catch {
       setError(
         "Could not copy. Clipboard access may be blocked. Use the reader link below.",
@@ -266,7 +283,11 @@ export function RecapActions({
             ) : null}
           </Popover>
         ) : null}
-        {notice ? <Toast role="status">{notice}</Toast> : null}
+        {notice ? (
+          <Toast role="status">
+            {notice.text} {notice.sync ? syncMessages[notice.sync] : null}
+          </Toast>
+        ) : null}
       </Wrapper>
     </>
   );

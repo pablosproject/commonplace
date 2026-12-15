@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { Blob } from "node:buffer";
+import { webcrypto } from "node:crypto";
 import type { ReactNode } from "react";
 import {
   act,
@@ -10,7 +12,13 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { decodePreviewHash, type Recap } from "@commonplace/video-util";
+import {
+  decodePreviewHash,
+  decryptSyncLibrary,
+  LIBRARY_SYNC_PATH,
+  syncEnvelopeSchema,
+  type Recap,
+} from "@commonplace/video-util";
 import { App } from "../src/App";
 import { loadSharedRecap, invalidateLink } from "../src/shared/sharing/api";
 import { LibraryStorage } from "../src/shared/library/storage";
@@ -22,6 +30,8 @@ import {
   shareKey,
   source,
 } from "./library-fixtures";
+
+vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
 vi.mock("@commonplace/video-util", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@commonplace/video-util")>()),
@@ -168,6 +178,63 @@ test("admin saving is explicit through the header plus, with no panel in the not
     linkId,
     key: shareKey,
   });
+});
+
+test("a malformed pairing link does not connect or contact the service", () => {
+  const fetchSync = vi.fn();
+  vi.stubGlobal("fetch", fetchSync);
+  open("/saved#sync=invalid");
+  fireEvent.click(screen.getByRole("button", { name: "Connect this browser" }));
+  expect(screen.getByRole("alert").textContent).toMatch(/Could not connect/);
+  expect(fetchSync).not.toHaveBeenCalled();
+});
+
+test("an unlinked save sends nothing; an opted-in management save syncs only the recap", async () => {
+  const fetchSync = vi.fn(
+    async (_url: string, init?: RequestInit) =>
+      new Response(null, {
+        status: 204,
+        headers: init?.method === "PUT" ? { ETag: `"${"a".repeat(32)}"` } : {},
+      }),
+  );
+  vi.stubGlobal("fetch", fetchSync);
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("Blob", Blob);
+  const reader = open(path);
+  await options();
+  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  expect(readLibrary()).toHaveLength(1);
+  expect(fetchSync).not.toHaveBeenCalled();
+  reader.unmount();
+
+  const collection = open("/saved");
+  fireEvent.click(screen.getByRole("button", { name: "Enable recap sync" }));
+  await screen.findByText("This browser is connected.");
+  expect(fetchSync).toHaveBeenCalledTimes(1);
+  const pairing =
+    screen.getByDisplayValue(/^http.*#sync=/).getAttribute("value") ?? "";
+  const [capability, key] = new URL(pairing).hash
+    .slice("#sync=".length)
+    .split(".");
+  collection.unmount();
+
+  open(adminPath);
+  await options();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Save administrator access" }),
+  );
+  await screen.findByText(/Save synced/);
+  expect(readLibrary()[0].management?.ownerSecret).toBe(
+    adminSource.management.ownerSecret,
+  );
+
+  const put = fetchSync.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(put?.[0]).toBe(LIBRARY_SYNC_PATH);
+  expect(new Headers(put?.[1]?.headers).get("Authorization")).toBe(
+    `Bearer ${capability}`,
+  );
+  const { data } = syncEnvelopeSchema.parse(JSON.parse(String(put?.[1]?.body)));
+  expect(await decryptSyncLibrary(data, key)).toEqual([recap]);
 });
 
 test("reader UI uses the same plus without granting management access", async () => {

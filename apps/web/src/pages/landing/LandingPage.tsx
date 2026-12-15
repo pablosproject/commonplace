@@ -1,6 +1,7 @@
 import { styled } from "@linaria/react";
 import { Link } from "react-router-dom";
 import { ErrorNotice } from "../../shared/library/Library.styles";
+import { librarySyncEnabled } from "../../shared/library/sync";
 import { useLibrary } from "../../shared/library/useLibrary";
 import { LogoLink, LogoMark, PRODUCT_NAME } from "../../shared/brand/Logo";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
@@ -15,7 +16,7 @@ export function LandingPage() {
         <Spacer />
         <ThemeSelect />
       </TopBar>
-      {entries.length || error ? (
+      {entries.length || error || librarySyncEnabled ? (
         <ReturnStrip aria-label="Saved recaps">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 4h6a3 3 0 0 1 2 1 3 3 0 0 1 2-1h6v16h-6a3 3 0 0 0-2 1 3 3 0 0 0-2-1H4zM12 5v16" />
@@ -23,7 +24,7 @@ export function LandingPage() {
           <div>
             {error ? (
               <ErrorNotice role="alert">{error}</ErrorNotice>
-            ) : (
+            ) : entries.length ? (
               <>
                 <strong>
                   {entries.length} saved{" "}
@@ -31,10 +32,13 @@ export function LandingPage() {
                 </strong>
                 <small>In this browser</small>
               </>
+            ) : (
+              <small>Keep recaps here or link another device.</small>
             )}
           </div>
           <Link to="/saved">
-            View your recaps <span aria-hidden="true">→</span>
+            {entries.length || error ? "View your recaps" : "Connect devices"}{" "}
+            <span aria-hidden="true">→</span>
           </Link>
         </ReturnStrip>
       ) : null}

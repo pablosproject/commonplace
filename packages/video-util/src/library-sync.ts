@@ -1,0 +1,43 @@
+import { z } from "zod";
+import {
+  decryptJson,
+  encryptedJsonSchema,
+  encryptJson,
+} from "./encrypted-json.js";
+import { MAX_DECOMPRESSED_BYTES } from "./link-encoding.js";
+import { type Recap, validRecapSchema } from "./recap.js";
+
+export const LIBRARY_SYNC_RESOURCE = "/sync/v1/library";
+export const LIBRARY_SYNC_PATH = `/api${LIBRARY_SYNC_RESOURCE}`;
+export const LIBRARY_SYNC_MAX_BODY_BYTES = 512 * 1024;
+export const syncSecretSchema = z.base64url().length(43);
+export const syncRevisionSchema = z
+  .string()
+  .regex(/^"[-A-Za-z0-9._~]{1,128}"$/);
+export const syncEnvelopeSchema = z.strictObject({
+  data: encryptedJsonSchema,
+});
+
+const CONTEXT = "commonplace.sync.v1.library";
+const libraryPayloadSchema = z.strictObject({
+  v: z.literal(1),
+  recaps: z.array(validRecapSchema),
+});
+
+export async function encryptSyncLibrary(
+  recaps: readonly Recap[],
+  key: string,
+) {
+  const data = await encryptJson(
+    { v: 1, recaps },
+    key,
+    CONTEXT,
+    MAX_DECOMPRESSED_BYTES,
+  );
+  return { data };
+}
+
+export async function decryptSyncLibrary(data: string, key: string) {
+  const payload = await decryptJson(data, key, CONTEXT);
+  return libraryPayloadSchema.parse(payload).recaps;
+}

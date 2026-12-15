@@ -156,7 +156,7 @@ describe("browser library", () => {
 
   test("saves optional management credentials separately from the recap", () => {
     const result: SaveRecapResult = saveRecap(recap, adminSource);
-    expect(result).toBe("saved");
+    expect(result.status).toBe("saved");
     expect(readLibrary()[0].management).toEqual({
       ...adminSource.management,
       linkId,
@@ -181,7 +181,7 @@ describe("browser library", () => {
 
   test("stores a complete recap without a link, surviving reloads without a server", () => {
     expect(readLibrary()).toEqual([]);
-    expect(saveRecap(recap, source)).toBe("saved");
+    expect(saveRecap(recap, source).status).toBe("saved");
     expect(readLibrary()[0].recap).toEqual(recap);
     expect(readLibrary()[0].management).toBeUndefined();
   });
@@ -198,7 +198,7 @@ describe("browser library", () => {
     saveRecap(recap, adminSource);
     const next = { ...recap, abstract: "A different summary" };
     const nextSource = { url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}` };
-    expect(saveRecap(next, nextSource)).toBe("replacement-required");
+    expect(saveRecap(next, nextSource).status).toBe("replacement-required");
     expect(readLibrary()[0].recap).toEqual(recap);
     saveRecap(next, nextSource, true);
     const [entry] = readLibrary();
@@ -229,7 +229,7 @@ describe("browser library", () => {
       url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}`,
       management: { ...adminSource.management, ownerSecret: "x".repeat(43) },
     };
-    expect(saveRecap(recap, next)).toBe("saved");
+    expect(saveRecap(recap, next).status).toBe("saved");
     expect(readLibrary()[0].management).toEqual({
       ...next.management,
       linkId: "BBBBBBBBBBBBBBBBBBBBBB",
@@ -243,7 +243,9 @@ describe("browser library", () => {
       ...adminSource.management,
       ownerSecret: "x".repeat(43),
     };
-    expect(saveRecap(recap, { ...adminSource, management })).toBe("saved");
+    expect(saveRecap(recap, { ...adminSource, management }).status).toBe(
+      "saved",
+    );
     expect(readLibrary()[0].management).toEqual({
       ...management,
       linkId,

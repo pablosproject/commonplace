@@ -1,4 +1,4 @@
-const MAX_DECOMPRESSED_BYTES = 1000 * 1000; // 1 MB
+export const MAX_DECOMPRESSED_BYTES = 1000 * 1000; // 1 MB
 
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -30,8 +30,13 @@ export function isBase64Url(value: string): boolean {
 
 export async function deflateJson(
   value: unknown,
+  maxBytes = Infinity,
 ): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
+  if (bytes.byteLength > maxBytes) {
+    throw new Error("Payload is too large");
+  }
+
   const stream = new Blob([bytes])
     .stream()
     .pipeThrough(new CompressionStream("deflate-raw"));

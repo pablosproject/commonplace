@@ -30,14 +30,15 @@ const librarySchema = z.strictObject({
 
 export type WebRecap = z.infer<typeof webRecapSchema>;
 export type SavedRecap = z.infer<typeof librarySchema>["entries"][number];
-export type SaveRecapResult = "saved" | "replacement-required";
+export type SaveRecapResult =
+  { status: "saved"; recap: Recap } | { status: "replacement-required" };
 
 const STORAGE_KEY = "commonplace.library.v1";
 const READ_ERROR =
   "Your saved library could not be read. Browser storage may be blocked, or its data may be damaged or from an unsupported version. Existing data has not been changed.";
 
 export const LOCAL_STORAGE_NOTICE =
-  "Saved only in this browser and profile, not synced between devices. Clearing site data removes your recaps and management access. Private browsing saves are temporary. This is not a backup.";
+  "Clearing site data removes this browser’s recaps and management access. Administrator access stays in this browser. Private browsing saves are temporary. This is not a backup.";
 
 export function sameRecap(first: Recap, second: Recap) {
   return (
@@ -142,7 +143,7 @@ export class LibraryStorage {
     this.assertReadable();
     const existing = this.entries.get(recap.video.id);
     if (existing && !sameRecap(existing.recap, recap) && !replace) {
-      return "replacement-required";
+      return { status: "replacement-required" };
     }
 
     let managementMatchesRecap = Boolean(management);
@@ -160,7 +161,22 @@ export class LibraryStorage {
     const next = new Map(this.entries);
     next.set(recap.video.id, entry);
     this.commit(next);
-    return "saved";
+    return { status: "saved", recap };
+  }
+
+  importMissingRecaps(recaps: readonly Recap[]) {
+    this.assertReadable();
+    let next: Map<string, SavedRecap> | undefined;
+    for (const recap of recaps) {
+      if (!(next ?? this.entries).has(recap.video.id)) {
+        next ??= new Map(this.entries);
+        next.set(recap.video.id, { recap, managementMatchesRecap: false });
+      }
+    }
+
+    if (next) {
+      this.commit(next);
+    }
   }
 
   saveTime(videoId: string, positionSeconds: number) {

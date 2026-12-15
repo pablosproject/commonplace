@@ -32,8 +32,12 @@ namespace_id = "1002"
 limit = 30
 period = 60
 
-# Local development (`npm run dev:worker`): same bindings, relaxed rate limits.
+# Local development (`npm run dev:worker`): local R2 and relaxed rate limits.
 [env.dev]
+
+[[env.dev.r2_buckets]]
+binding = "LIBRARY_SYNC"
+bucket_name = "commonplace-library-sync-local"
 
 [[env.dev.kv_namespaces]]
 binding = "SHORT_LINKS"
