@@ -10,10 +10,14 @@ export {
   LIBRARY_SYNC_RESOURCE,
   PROGRESS_SYNC_PATH,
   PROGRESS_SYNC_RESOURCE,
+  playbackPositionSchema,
+  type SyncLibrary,
   type SyncProgress,
+  syncEntrySchema,
   syncEnvelopeSchema,
   syncRevisionSchema,
   syncSecretSchema,
+  tombstonesSchema,
 } from "./library-sync.js";
 export {
   parseRecap,

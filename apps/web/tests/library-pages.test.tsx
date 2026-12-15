@@ -202,6 +202,7 @@ test("an unlinked save sends nothing; an opted-in management save syncs only the
   expect(fetchSync.mock.calls.map(([url]) => url)).toEqual([
     LIBRARY_SYNC_PATH,
     PROGRESS_SYNC_PATH,
+    LIBRARY_SYNC_PATH,
   ]);
   const pairing =
     screen.getByDisplayValue(/^http.*#sync=/).getAttribute("value") ?? "";
@@ -220,13 +221,26 @@ test("an unlinked save sends nothing; an opted-in management save syncs only the
     adminSource.management.ownerSecret,
   );
 
-  const put = fetchSync.mock.calls.find(([, init]) => init?.method === "PUT");
+  const put = fetchSync.mock.calls
+    .filter(([, init]) => init?.method === "PUT")
+    .at(-1);
   expect(put?.[0]).toBe(LIBRARY_SYNC_PATH);
   expect(new Headers(put?.[1]?.headers).get("Authorization")).toBe(
     `Bearer ${capability}`,
   );
   const { data } = syncEnvelopeSchema.parse(JSON.parse(String(put?.[1]?.body)));
-  expect(await decryptSyncLibrary(data, key)).toEqual([recap]);
+  expect(await decryptSyncLibrary(data, key)).toEqual({
+    entries: [
+      {
+        recap,
+        id: expect.any(String),
+        supersedes: [expect.any(String)],
+        savedAt: expect.any(Number),
+        explicitlySaved: true,
+      },
+    ],
+    tombstones: {},
+  });
 });
 
 test("reader UI uses the same plus without granting management access", async () => {

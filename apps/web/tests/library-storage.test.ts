@@ -102,11 +102,26 @@ describe("browser library", () => {
       JSON.stringify({ version: 1, entries: [original, latest] }),
     );
 
+    const migrated = {
+      ...latest,
+      change: {
+        id: expect.any(String),
+        supersedes: [],
+        savedAt: expect.any(Number),
+        explicitlySaved: true,
+      },
+    };
     const library = newTestLibrary();
-    expect(library.getSnapshot().entries).toEqual([latest]);
-    expect(
-      JSON.parse(localStorage.getItem("commonplace.library.v1") ?? "null"),
-    ).toEqual({ version: 1, entries: [latest] });
+    expect(library.getSnapshot().entries).toEqual([migrated]);
+    const stored = localStorage.getItem("commonplace.library.v1");
+    expect(JSON.parse(stored ?? "null")).toEqual({
+      version: 1,
+      entries: [migrated],
+      tombstones: {},
+    });
+
+    expect(readLibrary()).toEqual(library.getSnapshot().entries);
+    expect(localStorage.getItem("commonplace.library.v1")).toBe(stored);
   });
 
   test("preserves duplicate data when the cleanup write fails", () => {

@@ -18,6 +18,16 @@ const server = createTestHarness({
   workers: [{ configPath: "../../wrangler.toml", env: "dev" }],
 });
 const recap = validRecapSchema.parse(sample);
+const entryId = crypto.randomUUID();
+
+function syncLibrary() {
+  return {
+    entries: [
+      { recap, id: entryId, supersedes: [], savedAt: 1, explicitlySaved: true },
+    ],
+    tombstones: {},
+  };
+}
 
 beforeAll(async () => {
   await server.listen();
@@ -30,7 +40,7 @@ afterAll(async () => {
 test("an authorized reader can retrieve a full encrypted recap from private R2", async () => {
   const capability = newSecret();
   const key = newSecret();
-  const envelope = await encryptSyncLibrary([recap], key);
+  const envelope = await encryptSyncLibrary(syncLibrary(), key);
   const body = JSON.stringify(envelope);
   const created = await request(capability, { "If-None-Match": "*" }, body);
   expect(created.status).toBe(204);
@@ -57,7 +67,7 @@ test("an authorized reader can retrieve a full encrypted recap from private R2",
   expect(read.headers.get("ETag")).toBe(revision);
   const { data } = syncEnvelopeSchema.parse(await read.json());
   expect(data).toBe(envelope.data);
-  expect(await decryptSyncLibrary(data, key)).toEqual([recap]);
+  expect(await decryptSyncLibrary(data, key)).toEqual(syncLibrary());
   await expect(decryptSyncLibrary(data, newSecret())).rejects.toThrow();
   expect(
     (await request(capability, { "If-None-Match": revision })).status,
@@ -69,7 +79,7 @@ test("an authorized reader can retrieve a full encrypted recap from private R2",
 test("requires an expected revision and preserves the winning write", async () => {
   const capability = newSecret();
   const key = newSecret();
-  const body = JSON.stringify(await encryptSyncLibrary([recap], key));
+  const body = JSON.stringify(await encryptSyncLibrary(syncLibrary(), key));
   expect((await request(capability, {}, body)).status).toBe(428);
 
   const create = { "If-None-Match": "*" };
@@ -105,7 +115,7 @@ test("progress updates keep their own revision and do not rewrite the library in
   const capability = newSecret();
   const key = newSecret();
   const create = { "If-None-Match": "*" };
-  const library = await encryptSyncLibrary([recap], key);
+  const library = await encryptSyncLibrary(syncLibrary(), key);
   const saved = await request(capability, create, JSON.stringify(library));
   expect(saved.status).toBe(204);
   expect(
@@ -114,7 +124,7 @@ test("progress updates keep their own revision and do not rewrite the library in
 
   const sessionId = crypto.randomUUID();
   const play = await encryptSyncProgress(
-    { [recap.video.id]: { sessionId, positionSeconds: 30 } },
+    { [recap.video.id]: { sessionId, entryId, positionSeconds: 30 } },
     key,
   );
   const started = await request(
@@ -125,7 +135,9 @@ test("progress updates keep their own revision and do not rewrite the library in
   );
   expect(started.status).toBe(204);
   const revision = started.headers.get("ETag") ?? "";
-  const position = { [recap.video.id]: { sessionId, positionSeconds: 66 } };
+  const position = {
+    [recap.video.id]: { sessionId, entryId, positionSeconds: 66 },
+  };
   const latest = await encryptSyncProgress(position, key);
   expect(
     (

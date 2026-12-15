@@ -5,7 +5,7 @@ import {
   encryptJson,
 } from "./encrypted-json.js";
 import { MAX_DECOMPRESSED_BYTES } from "./link-encoding.js";
-import { recapSchema, type Recap, validRecapSchema } from "./recap.js";
+import { recapSchema, validRecapSchema } from "./recap.js";
 
 export const LIBRARY_SYNC_RESOURCE = "/sync/v1/library";
 export const LIBRARY_SYNC_PATH = `/api${LIBRARY_SYNC_RESOURCE}`;
@@ -20,45 +20,64 @@ export const syncEnvelopeSchema = z.strictObject({
   data: encryptedJsonSchema,
 });
 
-const PROGRESS_CONTEXT = "commonplace.sync.v1.progress";
+const videoIdSchema = recapSchema.shape.video.shape.id;
+const timestampSchema = z.number().int().nonnegative();
+const changeIdsSchema = z.array(z.uuid());
+
+export const syncEntrySchema = z.strictObject({
+  recap: validRecapSchema,
+  id: z.uuid(),
+  supersedes: changeIdsSchema,
+  savedAt: timestampSchema,
+  explicitlySaved: z.boolean(),
+});
+export const tombstonesSchema = z.record(videoIdSchema, changeIdsSchema);
+export const playbackPositionSchema = z.strictObject({
+  sessionId: z.uuid(),
+  positionSeconds: z.number().int().nonnegative(),
+  playedAt: timestampSchema.optional(),
+});
+
 const progressPayloadSchema = z.strictObject({
-  v: z.literal(1),
+  v: z.literal(2),
   progress: z.record(
-    recapSchema.shape.video.shape.id,
-    z.strictObject({
-      sessionId: z.uuid(),
-      positionSeconds: z.number().int().nonnegative(),
-    }),
+    videoIdSchema,
+    playbackPositionSchema.extend({ entryId: z.uuid() }),
   ),
 });
-export type SyncProgress = z.infer<typeof progressPayloadSchema>["progress"];
-
-const CONTEXT = "commonplace.sync.v1.library";
 const libraryPayloadSchema = z.strictObject({
-  v: z.literal(1),
-  recaps: z.array(validRecapSchema),
+  v: z.literal(2),
+  entries: z.array(syncEntrySchema),
+  tombstones: tombstonesSchema,
 });
+export type SyncProgress = z.infer<typeof progressPayloadSchema>["progress"];
+export type SyncLibrary = Omit<z.infer<typeof libraryPayloadSchema>, "v">;
 
-export async function encryptSyncLibrary(
-  recaps: readonly Recap[],
-  key: string,
-) {
+const PROGRESS_CONTEXT = "commonplace.sync.v1.progress";
+const LIBRARY_CONTEXT = "commonplace.sync.v1.library";
+
+export async function encryptSyncLibrary(library: SyncLibrary, key: string) {
+  const payload = libraryPayloadSchema.parse({ v: 2, ...library });
   const data = await encryptJson(
-    { v: 1, recaps },
+    payload,
     key,
-    CONTEXT,
+    LIBRARY_CONTEXT,
     MAX_DECOMPRESSED_BYTES,
   );
   return { data };
 }
 
-export async function decryptSyncLibrary(data: string, key: string) {
-  const payload = await decryptJson(data, key, CONTEXT);
-  return libraryPayloadSchema.parse(payload).recaps;
+export async function decryptSyncLibrary(
+  data: string,
+  key: string,
+): Promise<SyncLibrary> {
+  const payload = await decryptJson(data, key, LIBRARY_CONTEXT);
+  const { entries, tombstones } = libraryPayloadSchema.parse(payload);
+  return { entries, tombstones };
 }
 
 export async function encryptSyncProgress(progress: SyncProgress, key: string) {
-  const payload = progressPayloadSchema.parse({ v: 1, progress });
+  const payload = progressPayloadSchema.parse({ v: 2, progress });
   const data = await encryptJson(
     payload,
     key,

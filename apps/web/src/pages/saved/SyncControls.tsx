@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import qrcode from "qrcode-generator";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, ErrorNotice } from "../../shared/library/Library.styles";
 import { LOCAL_STORAGE_NOTICE } from "../../shared/library/storage";
@@ -17,6 +18,22 @@ export function SyncControls() {
   const invitation = location.hash.startsWith(PAIRING_FRAGMENT)
     ? location.hash.slice(PAIRING_FRAGMENT.length)
     : undefined;
+
+  const pairingLink =
+    state.status !== "off"
+      ? `${window.location.origin}/saved${PAIRING_FRAGMENT}${state.pairing}`
+      : null;
+
+  const qr = useMemo(() => {
+    if (!pairingLink) {
+      return "";
+    }
+
+    const code = qrcode(0, "M");
+    code.addData(pairingLink, "Byte");
+    code.make();
+    return code.createDataURL(3, 12);
+  }, [pairingLink]);
 
   function connect() {
     try {
@@ -43,11 +60,6 @@ export function SyncControls() {
     );
   }
 
-  const pairingLink =
-    state.status !== "off"
-      ? `${window.location.origin}/saved${PAIRING_FRAGMENT}${state.pairing}`
-      : null;
-
   async function copyLink() {
     if (!pairingLink) {
       return;
@@ -65,10 +77,11 @@ export function SyncControls() {
     <LocalNotice open>
       <summary>Connect devices</summary>
       <p>
-        Recaps stay local until you connect. New saves can then be read on
-        linked devices. Previously saved recaps, playback progress, removals and
-        administrator access do not sync. Copies removed locally may reappear.
-        Sync is not a backup.
+        Recaps stay local until you connect. Connecting merges saved recaps and
+        playback positions; saves and removals then sync across linked browsers.
+        Administrator access stays in this browser. Sync is not a backup: if all
+        local copies are lost and the remote copy expires, the pairing link
+        cannot recover them.
       </p>
       {state.status === "off" ? (
         <Button type="button" onClick={connect}>
@@ -91,9 +104,30 @@ export function SyncControls() {
               onFocus={(event) => event.target.select()}
             />
           </PairingField>
+          {qr ? <img src={qr} alt="Private pairing QR code" /> : null}
           <Button type="button" onClick={copyLink}>
             Copy pairing link
           </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              try {
+                librarySync.disconnect();
+                setError("");
+              } catch {
+                setError(
+                  "Could not disconnect. Browser storage is unavailable.",
+                );
+              }
+            }}
+          >
+            Unlink this browser
+          </Button>
+          <p>
+            Unlinking keeps this library and cancels pending uploads. It does
+            not revoke the private link or disconnect other browsers. Unlink
+            first to create or join a fresh group.
+          </p>
           {message ? <p role="status">{message}</p> : null}
         </>
       )}

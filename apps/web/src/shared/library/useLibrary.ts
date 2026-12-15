@@ -16,10 +16,13 @@ const actions = {
       return result;
     }
 
-    return { status: result.status, sync: librarySync.sync(result.recap) };
+    return { status: result.status, sync: librarySync.sync(true) };
   },
   saveTime: library.saveTime.bind(library),
-  remove: library.remove.bind(library),
+  remove(videoId: string) {
+    library.remove(videoId, librarySync.connected);
+    return librarySync.sync(true);
+  },
 };
 
 export function useLibrary() {

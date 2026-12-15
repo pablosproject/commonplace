@@ -1,11 +1,16 @@
 import {
   ownerSecretSchema,
+  playbackPositionSchema,
   shortLinkIdSchema,
+  syncEntrySchema,
+  tombstonesSchema,
   validRecapSchema,
   type Recap,
+  type SyncLibrary,
   type SyncProgress,
 } from "@commonplace/video-util";
 import { z } from "zod";
+import type { PlaybackReport } from "../recap/types";
 
 const managementSchema = z.strictObject({
   linkId: shortLinkIdSchema,
@@ -19,20 +24,23 @@ const webRecapSchema = z.strictObject({
   management: managementSchema.optional(),
 });
 
+const changeSchema = syncEntrySchema.omit({ recap: true });
+const savedRecapSchema = webRecapSchema.extend({
+  positionSeconds: z.number().nonnegative().optional(),
+  managementMatchesRecap: z.boolean(),
+  change: changeSchema,
+  playback: playbackPositionSchema.optional(),
+});
 const librarySchema = z.strictObject({
   version: z.literal(1),
-  entries: z.array(
-    webRecapSchema.extend({
-      positionSeconds: z.number().nonnegative().optional(),
-      managementMatchesRecap: z.boolean(),
-    }),
-  ),
+  entries: z.array(savedRecapSchema.partial({ change: true })),
+  tombstones: tombstonesSchema.optional(),
 });
 
 export type WebRecap = z.infer<typeof webRecapSchema>;
-export type SavedRecap = z.infer<typeof librarySchema>["entries"][number];
+export type SavedRecap = z.infer<typeof savedRecapSchema>;
 export type SaveRecapResult =
-  { status: "saved"; recap: Recap } | { status: "replacement-required" };
+  { status: "saved" } | { status: "replacement-required" };
 
 const STORAGE_KEY = "commonplace.library.v1";
 const READ_ERROR =
@@ -50,6 +58,7 @@ export function sameRecap(first: Recap, second: Recap) {
 
 export class LibraryStorage {
   private entries = new Map<string, SavedRecap>();
+  private tombstones: SyncLibrary["tombstones"] = {};
   private listeners = new Set<() => void>();
   private snapshot: {
     entries: readonly Readonly<SavedRecap>[];
@@ -86,25 +95,32 @@ export class LibraryStorage {
     }
   };
 
-  private readLibrary(): SavedRecap[] {
-    const raw = this.storage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      return [];
-    }
-
-    const value: unknown = JSON.parse(raw);
-    return librarySchema.parse(value).entries;
-  }
-
   private sync() {
     try {
-      const entries = this.readLibrary();
-      const next = new Map(
-        entries.map((entry) => [entry.recap.video.id, entry]),
-      );
-      if (next.size !== entries.length) {
-        this.commit(next);
+      const raw = this.storage.getItem(STORAGE_KEY);
+      const data =
+        raw === null ? undefined : librarySchema.parse(JSON.parse(raw));
+      const entries = data?.entries ?? [];
+      const tombstones = data?.tombstones ?? {};
+      const next = new Map<string, SavedRecap>();
+      const migratedAt = Date.now();
+      for (const entry of entries) {
+        const change = entry.change ?? {
+          id: crypto.randomUUID(),
+          supersedes: [],
+          savedAt: migratedAt,
+          explicitlySaved: true,
+        };
+        next.set(entry.recap.video.id, { ...entry, change });
+      }
+
+      if (
+        next.size !== entries.length ||
+        entries.some((entry) => !entry.change)
+      ) {
+        this.commit(next, tombstones);
       } else {
+        this.tombstones = tombstones;
         this.publish(next, null);
       }
     } catch {
@@ -118,10 +134,11 @@ export class LibraryStorage {
     }
   }
 
-  private commit(next: Map<string, SavedRecap>) {
+  private commit(next: Map<string, SavedRecap>, tombstones = this.tombstones) {
     const entries = Array.from(next.values());
-    const data = librarySchema.parse({ version: 1, entries });
+    const data = librarySchema.parse({ version: 1, entries, tombstones });
     this.storage.setItem(STORAGE_KEY, JSON.stringify(data));
+    this.tombstones = tombstones;
     this.publish(next, null);
   }
 
@@ -153,43 +170,135 @@ export class LibraryStorage {
         existing.managementMatchesRecap && sameRecap(existing.recap, recap);
     }
 
+    const sameContent = existing && sameRecap(existing.recap, recap);
+    const supersedes = new Set(this.tombstones[recap.video.id]);
+    if (existing) {
+      supersedes.add(existing.change.id);
+      for (const ancestor of existing.change.supersedes) {
+        supersedes.add(ancestor);
+      }
+    }
+
     const entry = {
       recap,
       positionSeconds: existing?.positionSeconds,
+      playback: sameContent ? existing.playback : undefined,
       management: management ?? existing?.management,
       managementMatchesRecap,
+      change: {
+        id: crypto.randomUUID(),
+        supersedes: [...supersedes],
+        savedAt: Date.now(),
+        explicitlySaved: true,
+      },
     };
     const next = new Map(this.entries);
     next.set(recap.video.id, entry);
     this.commit(next);
-    return { status: "saved", recap };
+    return { status: "saved" };
   }
 
-  hasRecap(videoId: string) {
-    return this.entries.has(videoId);
-  }
-
-  importSyncedRecaps(recaps: readonly Recap[], progress: SyncProgress = {}) {
+  syncSnapshot() {
     this.assertReadable();
-
-    let next: Map<string, SavedRecap> | undefined;
-    for (const recap of recaps) {
-      if (!(next ?? this.entries).has(recap.video.id)) {
-        next ??= new Map(this.entries);
-        next.set(recap.video.id, { recap, managementMatchesRecap: false });
+    const entries: SyncLibrary["entries"] = [];
+    const progress: SyncProgress = {};
+    for (const {
+      recap,
+      change,
+      playback,
+      positionSeconds,
+    } of this.entries.values()) {
+      entries.push({ recap, ...change });
+      if (playback) {
+        progress[recap.video.id] = { ...playback, entryId: change.id };
+      } else if (positionSeconds !== undefined) {
+        progress[recap.video.id] = {
+          entryId: change.id,
+          sessionId: change.id,
+          positionSeconds: Math.floor(positionSeconds),
+        };
       }
     }
 
-    for (const [videoId, { positionSeconds }] of Object.entries(progress)) {
-      const entry = (next ?? this.entries).get(videoId);
-      if (entry && entry.positionSeconds !== positionSeconds) {
-        next ??= new Map(this.entries);
-        next.set(videoId, { ...entry, positionSeconds });
+    return { library: { entries, tombstones: this.tombstones }, progress };
+  }
+
+  applySync({ entries, tombstones }: SyncLibrary, progress: SyncProgress) {
+    this.assertReadable();
+    const next = new Map<string, SavedRecap>();
+    let changed =
+      entries.length !== this.entries.size ||
+      JSON.stringify(tombstones) !== JSON.stringify(this.tombstones);
+    for (const { recap, ...change } of entries) {
+      const existing = this.entries.get(recap.video.id);
+      const position = progress[recap.video.id];
+      const sameVersion = existing?.change.id === change.id;
+      const playback =
+        position && playbackPositionSchema.strip().parse(position);
+      if (
+        sameVersion &&
+        JSON.stringify(playback) === JSON.stringify(existing.playback)
+      ) {
+        next.set(recap.video.id, existing);
+        continue;
       }
+
+      next.set(recap.video.id, {
+        recap,
+        change,
+        positionSeconds: playback?.positionSeconds,
+        playback,
+        management: existing?.management,
+        managementMatchesRecap: Boolean(
+          existing?.managementMatchesRecap &&
+          (sameVersion || sameRecap(existing.recap, recap)),
+        ),
+      });
+      changed = true;
     }
 
-    if (next) {
-      this.commit(next);
+    if (changed) {
+      this.commit(next, tombstones);
+    }
+  }
+
+  getEntryId(videoId: string) {
+    return this.entries.get(videoId)?.change.id;
+  }
+
+  recordPlayback(
+    videoId: string,
+    entryId: string,
+    { intent, progress }: PlaybackReport,
+  ) {
+    this.assertReadable();
+    const entry = this.entries.get(videoId);
+    if (
+      entry?.change.id !== entryId ||
+      (intent === "progress" &&
+        entry.playback?.sessionId !== progress.sessionId)
+    ) {
+      return;
+    }
+
+    const playback = {
+      ...progress,
+      playedAt: intent === "play" ? Date.now() : entry.playback?.playedAt,
+    };
+    const next = new Map(this.entries);
+    next.set(videoId, {
+      ...entry,
+      playback,
+      positionSeconds: playback.positionSeconds,
+    });
+    this.commit(next);
+    return { ...playback, entryId };
+  }
+
+  clearTombstones() {
+    if (Object.keys(this.tombstones).length > 0) {
+      this.assertReadable();
+      this.commit(this.entries, {});
     }
   }
 
@@ -212,7 +321,7 @@ export class LibraryStorage {
     this.commit(next);
   }
 
-  remove(videoId: string) {
+  remove(videoId: string, connected = false) {
     this.assertReadable();
     if (!this.entries.has(videoId)) {
       return;
@@ -220,6 +329,12 @@ export class LibraryStorage {
 
     const next = new Map(this.entries);
     next.delete(videoId);
-    this.commit(next);
+    const tombstones = connected
+      ? {
+          ...this.tombstones,
+          [videoId]: [...(this.tombstones[videoId] ?? []), crypto.randomUUID()],
+        }
+      : this.tombstones;
+    this.commit(next, tombstones);
   }
 }
