@@ -35,6 +35,9 @@ period = 60
 # Local development (`npm run dev:worker`): local R2 and relaxed rate limits.
 [env.dev]
 
+[env.dev.triggers]
+crons = ["0 3 * * *"]
+
 [[env.dev.r2_buckets]]
 binding = "LIBRARY_SYNC"
 bucket_name = "commonplace-library-sync-local"

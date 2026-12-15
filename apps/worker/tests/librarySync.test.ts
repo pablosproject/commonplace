@@ -6,6 +6,8 @@ import {
   LIBRARY_SYNC_MAX_BODY_BYTES,
   LIBRARY_SYNC_PATH,
   PROGRESS_SYNC_PATH,
+  SYNC_GROUP_ABSENT,
+  SYNC_GROUP_HEADER,
   syncEnvelopeSchema,
   toBase64Url,
   validRecapSchema,
@@ -46,14 +48,7 @@ test("an authorized reader can retrieve a full encrypted recap from private R2",
   expect(created.status).toBe(204);
   const revision = created.headers.get("ETag") ?? "";
 
-  const { LIBRARY_SYNC } = await server.getWorker<Cloudflare.DevEnv>().getEnv();
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(capability),
-  );
-  const object = await LIBRARY_SYNC.get(
-    `v1/library/${toBase64Url(new Uint8Array(digest))}`,
-  );
+  const object = await storedPart(capability, "library");
   expect(object?.httpEtag).toBe(revision);
   const stored = await object?.text();
   expect(stored).toContain(envelope.data);
@@ -181,15 +176,9 @@ test("progress updates keep their own revision and do not rewrite the library in
     (await request(newSecret(), {}, undefined, PROGRESS_SYNC_PATH)).status,
   ).toBe(204);
 
-  const { LIBRARY_SYNC } = await server.getWorker<Cloudflare.DevEnv>().getEnv();
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(capability),
-  );
-  const group = toBase64Url(new Uint8Array(digest));
   const [storedLibrary, storedProgress] = await Promise.all([
-    LIBRARY_SYNC.get(`v1/library/${group}`),
-    LIBRARY_SYNC.get(`v1/progress/${group}`),
+    storedPart(capability, "library"),
+    storedPart(capability, "progress"),
   ]);
   expect(storedLibrary?.httpEtag).toBe(saved.headers.get("ETag"));
   expect(await storedLibrary?.text()).toContain(library.data);
@@ -284,6 +273,172 @@ test("the size limit is enforced for both parts and leaves the last valid copy i
     );
   }
 });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const CREATE = { "If-None-Match": "*" };
+const PAYLOAD = `{"data":"${"A".repeat(40)}"}`;
+
+test("a progress update renews the whole group for 30 days without rewriting the library", async () => {
+  const capability = newSecret();
+  await request(capability, CREATE, PAYLOAD);
+  const library = await storedPart(capability, "library");
+  await expiresIn(capability, DAY_MS);
+
+  const before = Date.now();
+  await request(capability, CREATE, PAYLOAD, PROGRESS_SYNC_PATH);
+
+  const { expiresAt } = await groupRecord(capability);
+  expect(expiresAt).toBeGreaterThanOrEqual(before + 30 * DAY_MS);
+  expect(expiresAt).toBeLessThanOrEqual(Date.now() + 30 * DAY_MS);
+  const untouched = await storedPart(capability, "library");
+  expect(untouched?.version).toBe(library?.version);
+  expect(untouched?.uploaded).toEqual(library?.uploaded);
+});
+
+test("neither a read nor a rejected write renews the group", async () => {
+  const capability = newSecret();
+  const created = await request(capability, CREATE, PAYLOAD);
+  await expiresIn(capability, DAY_MS);
+  const record = await groupRecord(capability);
+
+  await request(capability);
+  await request(capability, {
+    "If-None-Match": created.headers.get("ETag") ?? "",
+  });
+  await request(capability, {}, undefined, PROGRESS_SYNC_PATH);
+  expect((await request(capability, CREATE, PAYLOAD)).status).toBe(412);
+
+  expect(await groupRecord(capability)).toEqual(record);
+});
+
+test("an empty part of a live group is not reported as an absent group", async () => {
+  const capability = newSecret();
+  await request(capability, CREATE, PAYLOAD);
+
+  const read = await request(capability, {}, undefined, PROGRESS_SYNC_PATH);
+
+  expect(read.status).toBe(204);
+  expect(read.headers.get(SYNC_GROUP_HEADER)).toBeNull();
+});
+
+test("an expired group is unavailable and cleanup removes both parts", async () => {
+  const expired = newSecret();
+  const live = newSecret();
+  const revisions: string[] = [];
+  for (const path of [LIBRARY_SYNC_PATH, PROGRESS_SYNC_PATH]) {
+    const created = await request(expired, CREATE, PAYLOAD, path);
+    revisions.push(created.headers.get("ETag") ?? "");
+    await request(live, CREATE, PAYLOAD, path);
+  }
+  const keys = await partKeys(expired);
+  expect(keys).toHaveLength(2);
+  await expiresIn(expired, -2 * HOUR_MS);
+
+  for (const [index, path] of [
+    LIBRARY_SYNC_PATH,
+    PROGRESS_SYNC_PATH,
+  ].entries()) {
+    const read = await request(expired, {}, undefined, path);
+    expect(read.status).toBe(204);
+    expect(read.headers.get(SYNC_GROUP_HEADER)).toBe(SYNC_GROUP_ABSENT);
+    const match = { "If-Match": revisions[index] };
+    expect((await request(expired, match, PAYLOAD, path)).status).toBe(412);
+  }
+
+  await cleanup(Date.now());
+
+  expect(await partKeys(expired)).toEqual([]);
+  expect(await partKeys(live)).toHaveLength(2);
+});
+
+test("scheduled cleanup removes a group 30 days after its last change, after a grace period", async () => {
+  const capability = newSecret();
+  await request(capability, CREATE, PAYLOAD);
+  const { expiresAt } = await groupRecord(capability);
+
+  await cleanup(expiresAt);
+  expect(await partKeys(capability)).toHaveLength(1);
+
+  await cleanup(expiresAt + HOUR_MS);
+  expect(await partKeys(capability)).toEqual([]);
+});
+
+test("concurrent recreation of an expired group converges on one new generation", async () => {
+  const capability = newSecret();
+  await request(capability, CREATE, PAYLOAD);
+  const old = await groupRecord(capability);
+  await expiresIn(capability, -HOUR_MS / 2);
+
+  const library = await Promise.all([
+    request(capability, CREATE, PAYLOAD),
+    request(capability, CREATE, PAYLOAD),
+  ]);
+  expect(library.map((response) => response.status).sort()).toEqual([204, 412]);
+  await request(capability, CREATE, PAYLOAD, PROGRESS_SYNC_PATH);
+
+  const { generation } = await groupRecord(capability);
+  expect(generation).not.toBe(old.generation);
+  await cleanup(Date.now());
+  const keys = await partKeys(capability);
+  expect(keys).toHaveLength(2);
+  expect(keys.every((key) => key.includes(generation))).toBe(true);
+});
+
+async function bucket() {
+  const { LIBRARY_SYNC } = await server.getWorker<Cloudflare.DevEnv>().getEnv();
+  return LIBRARY_SYNC;
+}
+
+async function groupId(capability: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(capability),
+  );
+  return toBase64Url(new Uint8Array(digest));
+}
+
+async function groupKey(capability: string) {
+  return `v1/group/${await groupId(capability)}`;
+}
+
+async function groupRecord(capability: string) {
+  const object = await (await bucket()).get(await groupKey(capability));
+  return JSON.parse((await object?.text()) ?? "") as {
+    generation: string;
+    expiresAt: number;
+  };
+}
+
+async function expiresIn(capability: string, milliseconds: number) {
+  const record = await groupRecord(capability);
+  await (
+    await bucket()
+  ).put(
+    await groupKey(capability),
+    JSON.stringify({ ...record, expiresAt: Date.now() + milliseconds }),
+  );
+}
+
+async function storedPart(capability: string, part: "library" | "progress") {
+  const { generation } = await groupRecord(capability);
+  return (await bucket()).get(
+    `v1/parts/${await groupId(capability)}/${generation}/${part}`,
+  );
+}
+
+async function partKeys(capability: string) {
+  const { objects } = await (
+    await bucket()
+  ).list({ prefix: `v1/parts/${await groupId(capability)}/` });
+  return objects.map((object) => object.key);
+}
+
+async function cleanup(now: number) {
+  await server
+    .getWorker()
+    .scheduled({ cron: "0 3 * * *", scheduledTime: new Date(now) });
+}
 
 function newSecret() {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));

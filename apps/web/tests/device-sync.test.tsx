@@ -14,6 +14,7 @@ import {
   encodePreview,
   encryptSyncLibrary,
   LIBRARY_SYNC_PATH,
+  SYNC_RETENTION_MS,
   syncEnvelopeSchema,
   toBase64Url,
   type Recap,
@@ -382,6 +383,152 @@ test("a library too large to sync stays whole on this device and leaves the last
     second.video.id,
   ]);
 });
+
+test.each([
+  ["tablet", "phone"],
+  ["phone", "tablet"],
+])(
+  "after expiry, with the %s reopening first, a removal the %s never shared with it still wins",
+  async (opensFirst, opensSecond) => {
+    useDevice("tablet");
+    local().save({ recap: first });
+    const pairing = await enableSync();
+    const original = localEntries()[0].change.id;
+    useDevice("phone");
+    await joinSync(pairing);
+    local().remove(first.video.id, true);
+    await reopen("phone");
+
+    expireRemoteCopy();
+    for (const device of [opensFirst, opensSecond]) {
+      await reopen(device);
+      if (device === "tablet") {
+        expect(
+          (await syncedLibrary()).entries.map((entry) => entry.id),
+        ).toEqual(opensFirst === "tablet" ? [original] : []);
+        local().save({ recap: second });
+        await reopen(device);
+      }
+    }
+
+    for (const device of ["phone", "tablet", "phone"]) {
+      await reopen(device);
+      expect(localEntries().map((entry) => entry.recap.video.id)).toEqual([
+        second.video.id,
+      ]);
+    }
+    const remote = await syncedLibrary();
+    expect(remote.entries.map((entry) => entry.recap.video.id)).toEqual([
+      second.video.id,
+    ]);
+    expect(Object.keys(remote.tombstones)).toEqual([first.video.id]);
+  },
+);
+
+test("an empty browser never recreates an expired group and receives it once a device with data does", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  const pairing = await enableSync();
+  const original = await syncedLibrary();
+
+  expireRemoteCopy();
+  useDevice("C");
+  await joinSync(pairing);
+  await reopen("C");
+  expect(localEntries()).toEqual([]);
+  expect(Object.keys(service.groups())).toEqual([]);
+
+  await reopen("A");
+  expect(await syncedLibrary()).toEqual(original);
+  await reopen("C");
+  expect(localEntries().map((entry) => entry.change.id)).toEqual([
+    original.entries[0].id,
+  ]);
+});
+
+test("an intentionally emptied library is republished after expiry", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  local().remove(first.video.id, true);
+  await reopen("A");
+  const emptied = await syncedLibrary();
+
+  expireRemoteCopy();
+  await reopen("A");
+
+  expect(await syncedLibrary()).toEqual(emptied);
+});
+
+test("playing on an open recap after expiry republishes the library with the position", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+  const entryId = localEntries()[0].change.id;
+
+  expireRemoteCopy();
+  await librarySync.reportProgress(first.video.id, entryId, {
+    intent: "play",
+    progress: { sessionId: crypto.randomUUID(), positionSeconds: 40 },
+  });
+
+  expect((await syncedLibrary()).entries.map((entry) => entry.id)).toEqual([
+    entryId,
+  ]);
+  expect(Object.keys(service.groups())).toHaveLength(1);
+});
+
+test("two devices recreating an expired group at the same time converge", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const devices = [second, withVideo("ccccccccccc", "Third video")].map(
+    (recap) => {
+      const library = new LibraryStorage(memoryStorage());
+      libraries.push(library);
+      library.save({ recap });
+      return { library, sync: new LibrarySync(library) };
+    },
+  );
+  expireRemoteCopy();
+  service.holdUploads();
+  const settled = devices.map((device) => device.sync.sync(true));
+  await vi.waitFor(() => expect(service.heldUploads()).toBe(2));
+  service.releaseUploads();
+  expect(await Promise.all(settled)).toEqual(["synced", "synced"]);
+  for (const device of devices) {
+    await device.sync.sync();
+  }
+
+  expect((await syncedLibrary()).entries).toHaveLength(2);
+  for (const { library } of devices) {
+    expect(library.getSnapshot().entries).toHaveLength(2);
+  }
+});
+
+test("the retention terms are shown when sync is activated, not afterwards", async () => {
+  const terms = /The sync copy expires after 30 days without changes/;
+  useDevice("A");
+  open("/saved");
+  expect(screen.getByText(terms)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Enable recap sync" }));
+  await screen.findByText("This browser is connected.");
+
+  expect(screen.queryByText(terms)).toBeNull();
+});
+
+async function reopen(name: string) {
+  useDevice(name);
+  await librarySync.sync();
+}
+
+function expireRemoteCopy() {
+  vi.setSystemTime(Date.now() + SYNC_RETENTION_MS + 1);
+}
 
 function tab() {
   const library = local();

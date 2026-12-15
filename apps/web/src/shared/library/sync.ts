@@ -9,6 +9,8 @@ import {
   PLAYBACK_SESSION_HISTORY,
   playbackPositionSchema,
   PROGRESS_SYNC_PATH,
+  SYNC_GROUP_ABSENT,
+  SYNC_GROUP_HEADER,
   syncEnvelopeSchema,
   syncRevisionSchema,
   syncSecretSchema,
@@ -226,11 +228,18 @@ export class LibrarySync {
       return;
     }
 
-    const remote = await readRemote(
-      PROGRESS_SYNC_PATH,
-      connection,
-      decryptSyncProgress,
-    );
+    const readProgress = () =>
+      readRemote(PROGRESS_SYNC_PATH, connection, decryptSyncProgress);
+    let remote = await readProgress();
+    if (remote === null) {
+      await this.reconcileRemote(connection);
+      if (!stillSaved()) {
+        return;
+      }
+
+      remote = await readProgress();
+    }
+
     const observed = remote?.payload[videoId];
     const local = this.library.getPlayback(videoId, entryId);
     const mine =
@@ -431,7 +440,9 @@ async function readRemote<T>(
   });
 
   if (response.status === 204) {
-    return undefined;
+    return response.headers.get(SYNC_GROUP_HEADER) === SYNC_GROUP_ABSENT
+      ? null
+      : undefined;
   }
 
   if (response.status !== 200) {

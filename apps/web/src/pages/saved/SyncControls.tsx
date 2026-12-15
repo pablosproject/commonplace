@@ -79,16 +79,20 @@ export function SyncControls() {
       <p>
         Recaps stay local until you connect. Connecting merges saved recaps and
         playback positions; saves and removals then sync across linked browsers.
-        Administrator access stays in this browser. Sync is not a backup: if all
-        local copies are lost and the remote copy expires, the pairing link
-        cannot recover them.
+        Administrator access stays in this browser.
       </p>
       {state.status === "off" ? (
-        <Button type="button" onClick={connect}>
-          {invitation === undefined
-            ? "Enable recap sync"
-            : "Connect this browser"}
-        </Button>
+        <>
+          <p>
+            Your saved recaps live on your devices. The sync copy expires after
+            30 days without changes. Sync is not a backup.
+          </p>
+          <Button type="button" onClick={connect}>
+            {invitation === undefined
+              ? "Enable recap sync"
+              : "Connect this browser"}
+          </Button>
+        </>
       ) : (
         <>
           <p role="status">{syncMessages[state.status]}</p>

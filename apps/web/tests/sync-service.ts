@@ -1,9 +1,15 @@
-import { LIBRARY_SYNC_MAX_BODY_BYTES } from "@commonplace/video-util";
+import {
+  LIBRARY_SYNC_MAX_BODY_BYTES,
+  SYNC_GROUP_ABSENT,
+  SYNC_GROUP_HEADER,
+  SYNC_RETENTION_MS,
+} from "@commonplace/video-util";
 import { vi } from "vitest";
 
 export function syncService() {
   const groups: Record<string, Record<string, string>> = {};
   const revisions = new Map<string, string>();
+  const expiries = new Map<string, number>();
   let held: (() => void) | undefined;
   let release = Promise.resolve();
   let holding = false;
@@ -16,7 +22,20 @@ export function syncService() {
     const revision = `"${crypto.randomUUID()}"`;
     groups[capability] = { ...groups[capability], [path]: body };
     revisions.set(`${capability}${path}`, revision);
+    expiries.set(capability, Date.now() + SYNC_RETENTION_MS);
     return revision;
+  }
+
+  function expire(capability: string) {
+    if ((expiries.get(capability) ?? Infinity) > Date.now()) {
+      return;
+    }
+
+    for (const path of Object.keys(groups[capability] ?? {})) {
+      revisions.delete(`${capability}${path}`);
+    }
+    delete groups[capability];
+    expiries.delete(capability);
   }
 
   vi.stubGlobal(
@@ -30,8 +49,16 @@ export function syncService() {
       const headers = new Headers(init?.headers);
       const capability =
         headers.get("Authorization")?.slice("Bearer ".length) ?? "";
+      expire(capability);
       const body = groups[capability]?.[path];
       if (init?.method !== "PUT") {
+        if (!groups[capability]) {
+          return new Response(null, {
+            status: 204,
+            headers: { [SYNC_GROUP_HEADER]: SYNC_GROUP_ABSENT },
+          });
+        }
+
         return body === undefined
           ? new Response(null, { status: 204 })
           : new Response(body, {
@@ -57,6 +84,7 @@ export function syncService() {
       const competing = beforeNextPut;
       beforeNextPut = undefined;
       competing?.();
+      expire(capability);
 
       const revision = revisions.get(`${capability}${path}`);
       if (
