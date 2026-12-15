@@ -39,6 +39,7 @@ export const tombstonesSchema = z.record(videoIdSchema, changeIdsSchema);
 export const playbackPositionSchema = z.strictObject({
   sessionId: z.uuid(),
   positionSeconds: z.number().int().nonnegative(),
+  sequence: z.number().int().nonnegative().default(0),
   playedAt: timestampSchema.optional(),
   supersedes: z.array(z.uuid()).max(PLAYBACK_SESSION_HISTORY).default([]),
 });

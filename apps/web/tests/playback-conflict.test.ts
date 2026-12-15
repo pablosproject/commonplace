@@ -138,6 +138,27 @@ test("an unsent newer position of the same session is not overwritten by the old
   expect(b.position(recap)).toBe(95);
 });
 
+test.each(["the player", "the other device"])(
+  "a device holding an older position of a session it does not play never rewinds it, when %s syncs first",
+  async (syncsFirst) => {
+    const [a, b] = await pairedDevices(recap);
+    await a.play(recap, 150);
+    await b.sync.sync();
+
+    service.goOffline();
+    await a.progress(recap, 200);
+    service.goOnline();
+    const order = syncsFirst === "the player" ? [a, b] : [b, a];
+    for (const { sync } of [...order, ...order]) {
+      await sync.sync();
+    }
+
+    expect((await remoteProgress())[recap.video.id].positionSeconds).toBe(200);
+    expect(a.position(recap)).toBe(200);
+    expect(b.position(recap)).toBe(200);
+  },
+);
+
 test("tabs of one browser see each other's Play without a request", async () => {
   const storage = memoryStorage();
   const [first, second] = [device(storage), device(storage)];

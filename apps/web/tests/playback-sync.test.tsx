@@ -106,6 +106,7 @@ test("native Play and Pause sync only progress; a reopened device cues the last 
   expect(await uploadedProgress(fetchSync, key, 2)).toEqual({
     ...play,
     positionSeconds: 35,
+    sequence: 1,
   });
   player.playVideo.mockClear();
   fireEvent.click(timepoint);
@@ -120,6 +121,7 @@ test("native Play and Pause sync only progress; a reopened device cues the last 
   expect(await uploadedProgress(fetchSync, key, 3)).toEqual({
     ...play,
     positionSeconds: 39,
+    sequence: 2,
   });
   expect(
     fetchSync.mock.calls

@@ -124,6 +124,7 @@ test("progress updates keep their own revision and do not rewrite the library in
         sessionId,
         entryId,
         positionSeconds: 30,
+        sequence: 0,
         supersedes: [],
       },
     },
@@ -142,6 +143,7 @@ test("progress updates keep their own revision and do not rewrite the library in
       sessionId,
       entryId,
       positionSeconds: 66,
+      sequence: 1,
       supersedes: [],
     },
   };

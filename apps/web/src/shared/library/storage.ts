@@ -230,6 +230,7 @@ export class LibraryStorage {
           entryId: change.id,
           sessionId: change.id,
           positionSeconds: Math.floor(positionSeconds),
+          sequence: 0,
           supersedes: [],
         };
       }
@@ -305,11 +306,12 @@ export class LibraryStorage {
       const history = current ? [current.sessionId, ...current.supersedes] : [];
       playback = {
         ...progress,
+        sequence: 0,
         playedAt: Date.now(),
         supersedes: history.slice(0, PLAYBACK_SESSION_HISTORY),
       };
     } else if (current?.sessionId === progress.sessionId) {
-      playback = { ...current, ...progress };
+      playback = { ...current, ...progress, sequence: current.sequence + 1 };
     } else {
       return current?.supersedes.includes(progress.sessionId)
         ? { status: "superseded", positionSeconds: current.positionSeconds }

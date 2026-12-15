@@ -76,18 +76,11 @@ function latestPosition(local: Position, remote: Position) {
     return local ?? remote;
   }
 
-  const sameSession = local.sessionId === remote.sessionId;
-  const unchanged =
-    sameSession &&
-    local.positionSeconds === remote.positionSeconds &&
-    local.playedAt === remote.playedAt;
-  if (unchanged) {
-    return remote;
-  }
-
-  return sameSession || local.supersedes.includes(remote.sessionId)
-    ? local
-    : remote;
+  const localWins =
+    local.sessionId === remote.sessionId
+      ? local.sequence > remote.sequence
+      : local.supersedes.includes(remote.sessionId);
+  return localWins ? local : remote;
 }
 
 function positionFor(entry: Entry | undefined, position: Position) {
