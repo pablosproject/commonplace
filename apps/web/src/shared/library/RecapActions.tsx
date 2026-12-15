@@ -14,10 +14,10 @@ import {
   Wrapper,
 } from "./Library.styles";
 import { LOCAL_STORAGE_NOTICE, sameRecap, type WebRecap } from "./storage";
-import { syncMessages } from "./sync";
+import { syncMessages, type SyncStatus } from "./sync";
 import { useLibrary } from "./useLibrary";
 
-type Notice = { text: string; sync?: "syncing" | "synced" | "error" };
+type Notice = { text: string; sync?: SyncStatus };
 
 export function RecapActions({
   webRecap,
@@ -79,22 +79,12 @@ export function RecapActions({
       setConfirmation(null);
       setOpen(false);
       triggerRef.current?.focus();
-      const savedNotice: Notice = {
-        text: management
+      await announce(
+        management
           ? "Recap and administrator access saved in this browser."
           : "Recap saved in this browser.",
-        sync: result.sync ? "syncing" : undefined,
-      };
-      setNotice(savedNotice);
-
-      if (result.sync) {
-        const synced = await result.sync;
-        setNotice((current) =>
-          current === savedNotice
-            ? { ...savedNotice, sync: synced ? "synced" : "error" }
-            : current,
-        );
-      }
+        result.sync,
+      );
     } catch {
       setError(
         "Could not save. Browser storage may be full or unavailable. Your previous saved data has not been changed.",
@@ -102,23 +92,38 @@ export function RecapActions({
     }
   }
 
-  function remove() {
+  async function remove() {
     setError("");
     try {
-      actions.remove(recap.video.id);
+      const syncing = actions.remove(recap.video.id);
       setConfirmation(null);
       setOpen(false);
       triggerRef.current?.focus();
       if (local) {
         navigate("/saved");
       } else {
-        setNotice({
-          text: "Removed from this browser. Links have not been invalidated.",
-        });
+        await announce(
+          "Removed from this browser. Links have not been invalidated.",
+          syncing,
+        );
       }
     } catch {
       setError("Could not remove this recap. Browser storage is unavailable.");
     }
+  }
+
+  async function announce(
+    text: string,
+    syncing: Promise<SyncStatus | undefined> | undefined,
+  ) {
+    const announced: Notice = { text, sync: syncing ? "syncing" : undefined };
+    setNotice(announced);
+    if (!syncing) {
+      return;
+    }
+
+    const sync = await syncing;
+    setNotice((current) => (current === announced ? { text, sync } : current));
   }
 
   async function share() {

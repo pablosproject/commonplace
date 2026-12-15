@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { ReportPlayback, SeekRequest } from "./types";
+import type { PlaybackReport, ReportPlayback, SeekRequest } from "./types";
 
 const PLAYBACK_POLL_MS = 500;
 const PROGRESS_INTERVAL_MS = 30_000;
@@ -14,6 +14,7 @@ const CUED = 5;
 type YouTubePlayer = {
   destroy?: () => void;
   getCurrentTime?: () => number;
+  pauseVideo?: () => void;
   playVideo?: () => void;
   seekTo?: (seconds: number, allowSeekAhead: boolean) => void;
 };
@@ -82,6 +83,8 @@ export function useYouTubePlayer({
     let playerState = UNSTARTED;
     let hasPlayed = false;
     let inPlayback = false;
+    let latestSessionId: string | undefined;
+    let yielding = false;
     let appSeek:
       | { status: "starting"; expiresAt: number }
       | { status: "buffering" }
@@ -113,8 +116,28 @@ export function useYouTubePlayer({
       }
 
       const progress = { sessionId: active.sessionId, positionSeconds };
-      progressReporter.current?.({ progress, intent: "progress" });
+      void report({ progress, intent: "progress" });
       session.current = { ...progress, sentAt: now };
+    }
+
+    async function report(playback: PlaybackReport) {
+      const superseded = await progressReporter.current?.(playback);
+      if (
+        !superseded ||
+        cancelled ||
+        playback.progress.sessionId !== latestSessionId
+      ) {
+        return;
+      }
+
+      yielding = true;
+      session.current = null;
+      appSeek = {
+        status: "starting",
+        expiresAt: performance.now() + SEEK_EVENT_WINDOW_MS,
+      };
+      player?.seekTo?.(superseded.positionSeconds, true);
+      player?.pauseVideo?.();
     }
 
     function trackState(data: number) {
@@ -136,14 +159,14 @@ export function useYouTubePlayer({
 
       const seconds = publishLocalTime();
       if (data === PLAYING) {
-        const report = progressReporter.current;
-        if (!fromAppSeek && !inPlayback && report) {
+        if (!fromAppSeek && !inPlayback && progressReporter.current) {
           const progress = {
             sessionId: crypto.randomUUID(),
             positionSeconds: Math.floor(seconds ?? startAtSeconds),
           };
+          latestSessionId = progress.sessionId;
           session.current = { ...progress, sentAt: now };
-          report({ progress, intent: "play" });
+          void report({ progress, intent: "play" });
         }
 
         inPlayback = true;
@@ -165,6 +188,11 @@ export function useYouTubePlayer({
             expiresAt: now + SEEK_EVENT_WINDOW_MS,
           };
         }
+      }
+
+      if (yielding && data === PAUSED) {
+        yielding = false;
+        appSeek = undefined;
       }
     }
 

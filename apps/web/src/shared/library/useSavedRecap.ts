@@ -8,9 +8,9 @@ export function useSavedRecap(videoId: string | undefined) {
 
   const entryId = savedRecap?.change.id;
   const onSyncProgress = useCallback<ReportPlayback>(
-    (report) => {
+    async (report) => {
       if (videoId && entryId) {
-        librarySync.reportProgress(videoId, entryId, report);
+        return librarySync.reportProgress(videoId, entryId, report);
       }
     },
     [videoId, entryId],

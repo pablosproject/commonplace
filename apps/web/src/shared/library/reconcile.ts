@@ -44,7 +44,7 @@ export function reconcileLibrary(local: Snapshot, remote: Snapshot) {
     libraryChanged ||= winner.id !== remoteEntries.get(videoId)?.id;
     const position = keepLocal
       ? localPosition
-      : (remotePosition ?? positionFor(winner, localPosition));
+      : latestPosition(positionFor(winner, localPosition), remotePosition);
     if (position) {
       progress[videoId] = position;
       if (position !== remotePosition) {
@@ -69,6 +69,25 @@ function eligible(entry: Entry | undefined, removals: string[]) {
   return entry && removals.every((id) => entry.supersedes.includes(id))
     ? entry
     : undefined;
+}
+
+function latestPosition(local: Position, remote: Position) {
+  if (!local || !remote) {
+    return local ?? remote;
+  }
+
+  const sameSession = local.sessionId === remote.sessionId;
+  const unchanged =
+    sameSession &&
+    local.positionSeconds === remote.positionSeconds &&
+    local.playedAt === remote.playedAt;
+  if (unchanged) {
+    return remote;
+  }
+
+  return sameSession || local.supersedes.includes(remote.sessionId)
+    ? local
+    : remote;
 }
 
 function positionFor(entry: Entry | undefined, position: Position) {

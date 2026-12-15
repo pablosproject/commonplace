@@ -124,7 +124,14 @@ test("progress updates keep their own revision and do not rewrite the library in
 
   const sessionId = crypto.randomUUID();
   const play = await encryptSyncProgress(
-    { [recap.video.id]: { sessionId, entryId, positionSeconds: 30 } },
+    {
+      [recap.video.id]: {
+        sessionId,
+        entryId,
+        positionSeconds: 30,
+        supersedes: [],
+      },
+    },
     key,
   );
   const started = await request(
@@ -136,7 +143,12 @@ test("progress updates keep their own revision and do not rewrite the library in
   expect(started.status).toBe(204);
   const revision = started.headers.get("ETag") ?? "";
   const position = {
-    [recap.video.id]: { sessionId, entryId, positionSeconds: 66 },
+    [recap.video.id]: {
+      sessionId,
+      entryId,
+      positionSeconds: 66,
+      supersedes: [],
+    },
   };
   const latest = await encryptSyncProgress(position, key);
   expect(
@@ -183,6 +195,94 @@ test("progress updates keep their own revision and do not rewrite the library in
   expect(await storedLibrary?.text()).toContain(library.data);
   expect(storedProgress?.httpEtag).toBe(read.headers.get("ETag"));
   expect(await storedProgress?.text()).toContain(latest.data);
+});
+
+test("racing updates on one revision accept exactly one and keep its content", async () => {
+  const capability = newSecret();
+  const key = newSecret();
+  const create = { "If-None-Match": "*" };
+  for (const path of [LIBRARY_SYNC_PATH, PROGRESS_SYNC_PATH]) {
+    const bodies = await Promise.all(
+      ["first", "second", "third"].map(async (title) =>
+        JSON.stringify(
+          path === LIBRARY_SYNC_PATH
+            ? await encryptSyncLibrary(
+                {
+                  entries: [
+                    {
+                      recap: { ...recap, abstract: title },
+                      id: crypto.randomUUID(),
+                      supersedes: [],
+                      savedAt: 1,
+                      explicitlySaved: true,
+                    },
+                  ],
+                  tombstones: {},
+                },
+                key,
+              )
+            : await encryptSyncProgress({}, key),
+        ),
+      ),
+    );
+    const base = await request(capability, create, bodies[0], path);
+    const match = { "If-Match": base.headers.get("ETag") ?? "" };
+
+    const raced = await Promise.all(
+      bodies.map((body) => request(capability, match, body, path)),
+    );
+    expect(raced.map((response) => response.status).sort()).toEqual([
+      204, 412, 412,
+    ]);
+    const winner = bodies[raced.findIndex(({ status }) => status === 204)];
+    const read = await request(capability, {}, undefined, path);
+    expect(read.headers.get("ETag")).toBe(
+      raced.find(({ status }) => status === 204)?.headers.get("ETag"),
+    );
+    expect(syncEnvelopeSchema.parse(await read.json())).toEqual(
+      JSON.parse(winner),
+    );
+  }
+});
+
+test("the size limit is enforced for both parts and leaves the last valid copy intact", async () => {
+  const capability = newSecret();
+  const sealed = (size: number) => `{"data":"${"A".repeat(size)}"}`;
+  const largestData = LIBRARY_SYNC_MAX_BODY_BYTES - '{"data":""}'.length - 1;
+
+  for (const path of [LIBRARY_SYNC_PATH, PROGRESS_SYNC_PATH]) {
+    const atLimit = await request(
+      capability,
+      { "If-None-Match": "*" },
+      sealed(largestData),
+      path,
+    );
+    expect(atLimit.status).toBe(204);
+    const revision = atLimit.headers.get("ETag") ?? "";
+
+    const over = sealed(largestData + 4);
+    expect(
+      (await request(capability, { "If-Match": revision }, over, path)).status,
+    ).toBe(413);
+    const streamed = await server.fetch(path, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${capability}`, "If-Match": revision },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(over));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as Parameters<typeof server.fetch>[1]);
+    expect(streamed.status).toBe(413);
+
+    const read = await request(capability, {}, undefined, path);
+    expect(read.headers.get("ETag")).toBe(revision);
+    expect(syncEnvelopeSchema.parse(await read.json()).data).toHaveLength(
+      largestData,
+    );
+  }
 });
 
 function newSecret() {

@@ -1,5 +1,11 @@
 export const MAX_DECOMPRESSED_BYTES = 1000 * 1000; // 1 MB
 
+export class PayloadTooLargeError extends Error {
+  constructor() {
+    super("Payload is too large");
+  }
+}
+
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
 
@@ -34,7 +40,7 @@ export async function deflateJson(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   if (bytes.byteLength > maxBytes) {
-    throw new Error("Payload is too large");
+    throw new PayloadTooLargeError();
   }
 
   const stream = new Blob([bytes])
@@ -46,6 +52,7 @@ export async function deflateJson(
 
 export async function inflateJson(
   bytes: Uint8Array<ArrayBuffer>,
+  maxBytes = MAX_DECOMPRESSED_BYTES,
 ): Promise<unknown> {
   const stream = new Blob([bytes])
     .stream()
@@ -57,9 +64,9 @@ export async function inflateJson(
   for (let read = await reader.read(); !read.done; read = await reader.read()) {
     total += read.value.byteLength;
 
-    if (total > MAX_DECOMPRESSED_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
-      throw new Error("Payload is too large");
+      throw new PayloadTooLargeError();
     }
 
     chunks.push(read.value);

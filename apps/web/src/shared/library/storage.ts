@@ -1,5 +1,6 @@
 import {
   ownerSecretSchema,
+  PLAYBACK_SESSION_HISTORY,
   playbackPositionSchema,
   shortLinkIdSchema,
   syncEntrySchema,
@@ -41,6 +42,11 @@ export type WebRecap = z.infer<typeof webRecapSchema>;
 export type SavedRecap = z.infer<typeof savedRecapSchema>;
 export type SaveRecapResult =
   { status: "saved" } | { status: "replacement-required" };
+export type Playback = z.infer<typeof playbackPositionSchema>;
+export type PlaybackRecord =
+  | { status: "recorded"; position: Playback & { entryId: string } }
+  | { status: "superseded"; positionSeconds: number }
+  | { status: "ignored" };
 
 const STORAGE_KEY = "commonplace.library.v1";
 const READ_ERROR =
@@ -60,6 +66,7 @@ export class LibraryStorage {
   private entries = new Map<string, SavedRecap>();
   private tombstones: SyncLibrary["tombstones"] = {};
   private listeners = new Set<() => void>();
+  private raw: string | null = null;
   private snapshot: {
     entries: readonly Readonly<SavedRecap>[];
     error: string | null;
@@ -98,6 +105,7 @@ export class LibraryStorage {
   private sync() {
     try {
       const raw = this.storage.getItem(STORAGE_KEY);
+      this.raw = raw;
       const data =
         raw === null ? undefined : librarySchema.parse(JSON.parse(raw));
       const entries = data?.entries ?? [];
@@ -128,7 +136,11 @@ export class LibraryStorage {
     }
   }
 
-  private assertReadable() {
+  private begin() {
+    if (this.storage.getItem(STORAGE_KEY) !== this.raw) {
+      this.sync();
+    }
+
     if (this.snapshot.error) {
       throw new Error(this.snapshot.error);
     }
@@ -137,7 +149,9 @@ export class LibraryStorage {
   private commit(next: Map<string, SavedRecap>, tombstones = this.tombstones) {
     const entries = Array.from(next.values());
     const data = librarySchema.parse({ version: 1, entries, tombstones });
-    this.storage.setItem(STORAGE_KEY, JSON.stringify(data));
+    const raw = JSON.stringify(data);
+    this.storage.setItem(STORAGE_KEY, raw);
+    this.raw = raw;
     this.tombstones = tombstones;
     this.publish(next, null);
   }
@@ -158,7 +172,7 @@ export class LibraryStorage {
   save(input: WebRecap, replace = false): SaveRecapResult {
     const { recap, management } = webRecapSchema.parse(input);
 
-    this.assertReadable();
+    this.begin();
     const existing = this.entries.get(recap.video.id);
     if (existing && !sameRecap(existing.recap, recap) && !replace) {
       return { status: "replacement-required" };
@@ -199,7 +213,7 @@ export class LibraryStorage {
   }
 
   syncSnapshot() {
-    this.assertReadable();
+    this.begin();
     const entries: SyncLibrary["entries"] = [];
     const progress: SyncProgress = {};
     for (const {
@@ -216,6 +230,7 @@ export class LibraryStorage {
           entryId: change.id,
           sessionId: change.id,
           positionSeconds: Math.floor(positionSeconds),
+          supersedes: [],
         };
       }
     }
@@ -224,7 +239,7 @@ export class LibraryStorage {
   }
 
   applySync({ entries, tombstones }: SyncLibrary, progress: SyncProgress) {
-    this.assertReadable();
+    this.begin();
     const next = new Map<string, SavedRecap>();
     let changed =
       entries.length !== this.entries.size ||
@@ -263,28 +278,44 @@ export class LibraryStorage {
   }
 
   getEntryId(videoId: string) {
+    this.begin();
     return this.entries.get(videoId)?.change.id;
+  }
+
+  getPlayback(videoId: string, entryId: string) {
+    this.begin();
+    const entry = this.entries.get(videoId);
+    return entry?.change.id === entryId ? entry.playback : undefined;
   }
 
   recordPlayback(
     videoId: string,
     entryId: string,
     { intent, progress }: PlaybackReport,
-  ) {
-    this.assertReadable();
+  ): PlaybackRecord {
+    this.begin();
     const entry = this.entries.get(videoId);
-    if (
-      entry?.change.id !== entryId ||
-      (intent === "progress" &&
-        entry.playback?.sessionId !== progress.sessionId)
-    ) {
-      return;
+    if (entry?.change.id !== entryId) {
+      return { status: "ignored" };
     }
 
-    const playback = {
-      ...progress,
-      playedAt: intent === "play" ? Date.now() : entry.playback?.playedAt,
-    };
+    const current = entry.playback;
+    let playback: Playback;
+    if (intent === "play") {
+      const history = current ? [current.sessionId, ...current.supersedes] : [];
+      playback = {
+        ...progress,
+        playedAt: Date.now(),
+        supersedes: history.slice(0, PLAYBACK_SESSION_HISTORY),
+      };
+    } else if (current?.sessionId === progress.sessionId) {
+      playback = { ...current, ...progress };
+    } else {
+      return current?.supersedes.includes(progress.sessionId)
+        ? { status: "superseded", positionSeconds: current.positionSeconds }
+        : { status: "ignored" };
+    }
+
     const next = new Map(this.entries);
     next.set(videoId, {
       ...entry,
@@ -292,12 +323,32 @@ export class LibraryStorage {
       positionSeconds: playback.positionSeconds,
     });
     this.commit(next);
-    return { ...playback, entryId };
+    return { status: "recorded", position: { ...playback, entryId } };
+  }
+
+  adoptPlayback(videoId: string, entryId: string, playback: Playback) {
+    this.begin();
+    const entry = this.entries.get(videoId);
+    if (entry?.change.id !== entryId) {
+      return;
+    }
+
+    const adopted =
+      entry.playback?.sessionId === playback.sessionId
+        ? { ...entry.playback, supersedes: playback.supersedes }
+        : playback;
+    const next = new Map(this.entries);
+    next.set(videoId, {
+      ...entry,
+      playback: adopted,
+      positionSeconds: adopted.positionSeconds,
+    });
+    this.commit(next);
   }
 
   clearTombstones() {
+    this.begin();
     if (Object.keys(this.tombstones).length > 0) {
-      this.assertReadable();
       this.commit(this.entries, {});
     }
   }
@@ -307,7 +358,7 @@ export class LibraryStorage {
       return;
     }
 
-    this.assertReadable();
+    this.begin();
     const entry = this.entries.get(videoId);
     if (
       !entry ||
@@ -322,7 +373,7 @@ export class LibraryStorage {
   }
 
   remove(videoId: string, connected = false) {
-    this.assertReadable();
+    this.begin();
     if (!this.entries.has(videoId)) {
       return;
     }

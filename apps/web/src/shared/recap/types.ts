@@ -9,7 +9,11 @@ export type PlaybackReport = {
   intent: "play" | "progress";
 };
 
-export type ReportPlayback = (report: PlaybackReport) => void;
+export type SupersededPlayback = { positionSeconds: number };
+
+export type ReportPlayback = (
+  report: PlaybackReport,
+) => Promise<SupersededPlayback | undefined>;
 
 export type SeekRequest = {
   seconds: number;

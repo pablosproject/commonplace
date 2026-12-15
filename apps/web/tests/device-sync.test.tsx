@@ -12,14 +12,18 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   decryptSyncLibrary,
   encodePreview,
+  encryptSyncLibrary,
   LIBRARY_SYNC_PATH,
   syncEnvelopeSchema,
+  toBase64Url,
   type Recap,
 } from "@commonplace/video-util";
 import { LibraryStorage } from "../src/shared/library/storage";
+import { LibrarySync } from "../src/shared/library/sync";
 import { librarySync } from "../src/shared/library/useLibrary";
 import { adminSource, linkId, recap, shareKey } from "./library-fixtures";
 import { openLibraryPage as open } from "./render-library-page";
+import { memoryStorage, syncService } from "./sync-service";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
@@ -233,6 +237,184 @@ test("unlinking keeps the library, cancels pending uploads and allows a fresh gr
   expect(localEntries()).toHaveLength(2);
 });
 
+test("a save rejected as stale rereads the library and keeps what another device saved meanwhile", async () => {
+  const third = withVideo("ccccccccccc", "Third video");
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const competing = await libraryWith(third);
+  service.interleave(() => service.write(...competing));
+  open(`/preview${(await encodePreview(second)).hash}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await screen.findByText(/Save synced/);
+
+  const expected = [first, second, third].map((recap) => recap.video.title);
+  expect(localEntries().map((entry) => entry.recap.video.title)).toEqual(
+    [...expected].sort(),
+  );
+  expect(
+    (await syncedLibrary()).entries.map((entry) => entry.recap.video.title),
+  ).toEqual(expect.arrayContaining(expected));
+});
+
+test("a removal rejected as stale does not undo another device's save, and the removed recap stays removed", async () => {
+  const third = withVideo("ccccccccccc", "Third video");
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const competing = await libraryWith(third);
+  service.interleave(() => service.write(...competing));
+  open(`/saved/${first.video.id}`);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved recap options" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Remove from saved" }),
+  );
+  await vi.waitFor(async () =>
+    expect(
+      (await syncedLibrary()).entries.map((entry) => entry.recap.video.id),
+    ).toEqual([third.video.id]),
+  );
+  expect(localEntries().map((entry) => entry.recap.video.id)).toEqual([
+    third.video.id,
+  ]);
+});
+
+test("two tabs of one browser saving at the same time lose nothing", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const tabs = [tab(), tab()];
+  tabs[0].library.save({ recap: second });
+  tabs[1].library.save({ recap: withVideo("ccccccccccc", "Third video") });
+  service.holdUploads();
+  const settled = tabs.map((current) => current.sync.sync(true));
+  await vi.waitFor(() => expect(service.heldUploads()).toBe(2));
+  service.releaseUploads();
+  expect(await Promise.all(settled)).toEqual(["synced", "synced"]);
+
+  expect(localEntries()).toHaveLength(3);
+  expect((await syncedLibrary()).entries).toHaveLength(3);
+});
+
+test("a save made while the service is down stays on this device, is shown as pending and syncs by itself", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const timers = vi.spyOn(window, "setTimeout");
+  service.goOffline();
+  open(`/preview${(await encodePreview(second)).hash}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await screen.findByText(/Saved on this device, to be synced/);
+  expect(localEntries()).toHaveLength(2);
+  expect((await syncedLibrary()).entries).toHaveLength(1);
+
+  service.goOnline();
+  const retry = timers.mock.calls.find(([, delay]) => delay === 2_000);
+  await act(async () => {
+    (retry?.[0] as () => void)();
+  });
+  await vi.waitFor(async () =>
+    expect((await syncedLibrary()).entries).toHaveLength(2),
+  );
+  expect(localEntries()).toHaveLength(2);
+});
+
+test("saves and removals made offline are sent when the app is opened again", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  service.goOffline();
+  local().save({ recap: second });
+  local().remove(first.video.id, true);
+  open("/saved");
+  await screen.findByText(/Saved on this device, to be synced/);
+  expect(titles()).toEqual([second.video.title]);
+  cleanup();
+
+  service.goOnline();
+  open("/saved");
+  await screen.findByText("This browser is connected.");
+  const remote = await syncedLibrary();
+  expect(remote.entries.map((entry) => entry.recap.video.id)).toEqual([
+    second.video.id,
+  ]);
+  expect(Object.keys(remote.tombstones)).toEqual([first.video.id]);
+});
+
+test("a library too large to sync stays whole on this device and leaves the last remote copy untouched", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+  const pairing = localStorage.getItem(PAIRING_KEY) ?? "";
+  const stored = () =>
+    service.groups()[pairing.split(".")[0]][LIBRARY_SYNC_PATH];
+  const lastValid = stored();
+
+  const huge = { ...second, abstract: randomText(1_100_000) };
+  local().save({ recap: huge });
+  open("/saved");
+  await screen.findByText("Saved on this device; library too large to sync.");
+  expect(stored()).toBe(lastValid);
+  expect(localEntries().map((entry) => entry.recap.abstract)).toContain(
+    huge.abstract,
+  );
+  cleanup();
+
+  local().remove(second.video.id, true);
+  open("/saved");
+  await screen.findByText("This browser is connected.");
+  expect(Object.keys((await syncedLibrary()).tombstones)).toEqual([
+    second.video.id,
+  ]);
+});
+
+function tab() {
+  const library = local();
+  return { library, sync: new LibrarySync(library) };
+}
+
+async function libraryWith(video: Recap) {
+  const other = new LibraryStorage(memoryStorage());
+  other.save({ recap: video });
+  const [capability, key] = (localStorage.getItem(PAIRING_KEY) ?? "").split(
+    ".",
+  );
+  const remote = await syncedLibrary();
+  const body = await encryptSyncLibrary(
+    {
+      entries: [...remote.entries, ...other.syncSnapshot().library.entries],
+      tombstones: remote.tombstones,
+    },
+    key,
+  );
+  other.dispose();
+  return [capability, LIBRARY_SYNC_PATH, JSON.stringify(body)] as const;
+}
+
+function randomText(length: number) {
+  const chunks: string[] = [];
+  for (let size = 0; size < length; size += 49_152) {
+    chunks.push(toBase64Url(crypto.getRandomValues(new Uint8Array(49_152))));
+  }
+
+  return chunks.join("");
+}
+
 function useDevice(name: string) {
   cleanup();
   if (currentDevice) {
@@ -314,74 +496,6 @@ function withVideo(id: string, title: string): Recap {
       id,
       url: `https://www.youtube.com/watch?v=${id}`,
       title,
-    },
-  };
-}
-
-function syncService() {
-  const groups: Record<string, Record<string, string>> = {};
-  const revisions = new Map<string, string>();
-  let held: (() => void) | undefined;
-  let release = new Promise<void>((resolve) => {
-    held = resolve;
-  });
-  let holding = false;
-  let requests = 0;
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string, init?: RequestInit) => {
-      requests++;
-      const headers = new Headers(init?.headers);
-      const capability =
-        headers.get("Authorization")?.slice("Bearer ".length) ?? "";
-      const stored = `${capability}${path}`;
-      const body = groups[capability]?.[path];
-      if (init?.method !== "PUT") {
-        return body === undefined
-          ? new Response(null, { status: 204 })
-          : new Response(body, {
-              headers: { ETag: revisions.get(stored) ?? "" },
-            });
-      }
-
-      if (holding) {
-        await new Promise<void>((resolve, reject) => {
-          init.signal?.addEventListener("abort", () =>
-            reject(new DOMException("Aborted", "AbortError")),
-          );
-          void release.then(resolve);
-        });
-      }
-
-      const revision = revisions.get(stored);
-      if (
-        revision
-          ? headers.get("If-Match") !== revision
-          : headers.get("If-None-Match") !== "*"
-      ) {
-        return new Response(null, { status: 412 });
-      }
-
-      const next = `"${crypto.randomUUID()}"`;
-      groups[capability] = { ...groups[capability], [path]: String(init.body) };
-      revisions.set(stored, next);
-      return new Response(null, { status: 204, headers: { ETag: next } });
-    }),
-  );
-
-  return {
-    groups: () => groups,
-    requests: () => requests,
-    holdUploads() {
-      holding = true;
-      release = new Promise<void>((resolve) => {
-        held = resolve;
-      });
-    },
-    releaseUploads() {
-      holding = false;
-      held?.();
     },
   };
 }

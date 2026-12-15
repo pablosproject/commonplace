@@ -4,14 +4,15 @@ import {
   encryptedJsonSchema,
   encryptJson,
 } from "./encrypted-json.js";
-import { MAX_DECOMPRESSED_BYTES } from "./link-encoding.js";
 import { recapSchema, validRecapSchema } from "./recap.js";
 
 export const LIBRARY_SYNC_RESOURCE = "/sync/v1/library";
 export const LIBRARY_SYNC_PATH = `/api${LIBRARY_SYNC_RESOURCE}`;
 export const PROGRESS_SYNC_RESOURCE = "/sync/v1/progress";
 export const PROGRESS_SYNC_PATH = `/api${PROGRESS_SYNC_RESOURCE}`;
-export const LIBRARY_SYNC_MAX_BODY_BYTES = 512 * 1024;
+export const LIBRARY_SYNC_MAX_BODY_BYTES = 1024 * 1024;
+export const SYNC_MAX_PLAINTEXT_BYTES = 8 * 1024 * 1024;
+export const PLAYBACK_SESSION_HISTORY = 16;
 export const syncSecretSchema = z.base64url().length(43);
 export const syncRevisionSchema = z
   .string()
@@ -36,6 +37,7 @@ export const playbackPositionSchema = z.strictObject({
   sessionId: z.uuid(),
   positionSeconds: z.number().int().nonnegative(),
   playedAt: timestampSchema.optional(),
+  supersedes: z.array(z.uuid()).max(PLAYBACK_SESSION_HISTORY).default([]),
 });
 
 const progressPayloadSchema = z.strictObject({
@@ -62,7 +64,7 @@ export async function encryptSyncLibrary(library: SyncLibrary, key: string) {
     payload,
     key,
     LIBRARY_CONTEXT,
-    MAX_DECOMPRESSED_BYTES,
+    SYNC_MAX_PLAINTEXT_BYTES,
   );
   return { data };
 }
@@ -71,7 +73,12 @@ export async function decryptSyncLibrary(
   data: string,
   key: string,
 ): Promise<SyncLibrary> {
-  const payload = await decryptJson(data, key, LIBRARY_CONTEXT);
+  const payload = await decryptJson(
+    data,
+    key,
+    LIBRARY_CONTEXT,
+    SYNC_MAX_PLAINTEXT_BYTES,
+  );
   const { entries, tombstones } = libraryPayloadSchema.parse(payload);
   return { entries, tombstones };
 }
@@ -82,12 +89,17 @@ export async function encryptSyncProgress(progress: SyncProgress, key: string) {
     payload,
     key,
     PROGRESS_CONTEXT,
-    MAX_DECOMPRESSED_BYTES,
+    SYNC_MAX_PLAINTEXT_BYTES,
   );
   return { data };
 }
 
 export async function decryptSyncProgress(data: string, key: string) {
-  const payload = await decryptJson(data, key, PROGRESS_CONTEXT);
+  const payload = await decryptJson(
+    data,
+    key,
+    PROGRESS_CONTEXT,
+    SYNC_MAX_PLAINTEXT_BYTES,
+  );
   return progressPayloadSchema.parse(payload).progress;
 }

@@ -41,14 +41,19 @@ export async function encryptJson(
   return toBase64Url(data);
 }
 
-export async function decryptJson(data: string, key: string, context?: string) {
+export async function decryptJson(
+  data: string,
+  key: string,
+  context?: string,
+  maxBytes?: number,
+) {
   const bytes = fromBase64Url(data);
   const plaintext = await crypto.subtle.decrypt(
     algorithm(bytes.subarray(0, IV_BYTES), context),
     await importKey(key, "decrypt"),
     bytes.subarray(IV_BYTES),
   );
-  return inflateJson(new Uint8Array(plaintext));
+  return inflateJson(new Uint8Array(plaintext), maxBytes);
 }
 
 function algorithm(iv: Uint8Array<ArrayBuffer>, context?: string) {

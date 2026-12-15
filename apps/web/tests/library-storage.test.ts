@@ -376,4 +376,35 @@ describe("browser library", () => {
     expect(() => removeSavedRecap(recap.video.id)).toThrow();
     expect(localStorage.getItem("commonplace.library.v1")).toBe(original);
   });
+
+  test("tabs sharing a storage never overwrite each other from stale memory", () => {
+    const other = {
+      ...recap,
+      video: { ...recap.video, id: "bbbbbbbbbbb", title: "Second video" },
+    };
+    const tabs = [newTestLibrary(), newTestLibrary()];
+
+    tabs[0].save({ recap });
+    tabs[1].save({ recap: other });
+    expect(readLibrary().map((entry) => entry.recap.video.id)).toEqual([
+      recap.video.id,
+      other.video.id,
+    ]);
+
+    tabs[0].saveTime(other.video.id, 40);
+    tabs[1].remove(recap.video.id, true);
+    tabs[0].recordPlayback(other.video.id, readLibrary()[0].change.id, {
+      intent: "play",
+      progress: { sessionId: crypto.randomUUID(), positionSeconds: 41 },
+    });
+    expect(
+      readLibrary().map((entry) => [
+        entry.recap.video.id,
+        entry.positionSeconds,
+      ]),
+    ).toEqual([[other.video.id, 41]]);
+    expect(Object.keys(tabs[0].syncSnapshot().library.tombstones)).toEqual([
+      recap.video.id,
+    ]);
+  });
 });

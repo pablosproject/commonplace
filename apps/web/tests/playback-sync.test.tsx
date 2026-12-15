@@ -6,12 +6,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   decryptSyncProgress,
   encodePreview,
+  encryptSyncProgress,
   PROGRESS_SYNC_PATH,
   syncEnvelopeSchema,
 } from "@commonplace/video-util";
 import { LibraryStorage } from "../src/shared/library/storage";
 import { recap } from "./library-fixtures";
 import { openLibraryPage as open } from "./render-library-page";
+import { syncService } from "./sync-service";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
@@ -153,6 +155,87 @@ test("native Play and Pause sync only progress; a reopened device cues the last 
   expect(progressUploads(fetchSync)).toHaveLength(4);
 });
 
+test("a player that discovers it was superseded jumps to the winner, pauses and stays silent until a new Play", async () => {
+  const service = syncService();
+  const collection = open("/saved");
+  fireEvent.click(screen.getByRole("button", { name: "Enable recap sync" }));
+  await screen.findByText("This browser is connected.");
+  const [capability, key] = (
+    localStorage.getItem("commonplace.library-sync.v1") ?? ""
+  ).split(".");
+  collection.unmount();
+
+  const preview = await encodePreview(recap);
+  open(`/preview${preview.hash}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await screen.findByText(/Save synced/);
+  act(() => player.changeState("cued"));
+  act(() => {
+    player.time = 12;
+    player.changeState("playing");
+  });
+  const puts = () =>
+    vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([path, init]) => path === PROGRESS_SYNC_PATH && init?.method === "PUT",
+      );
+  await vi.waitFor(() => expect(puts()).toHaveLength(1));
+  const mine = await remoteProgress();
+
+  const winner = crypto.randomUUID();
+  service.write(
+    capability,
+    PROGRESS_SYNC_PATH,
+    JSON.stringify(
+      await encryptSyncProgress(
+        {
+          [recap.video.id]: {
+            ...mine,
+            sessionId: winner,
+            positionSeconds: 70,
+            supersedes: [mine.sessionId],
+          },
+        },
+        key,
+      ),
+    ),
+  );
+
+  await act(async () => {
+    player.time = 20;
+    await vi.advanceTimersByTimeAsync(31_000);
+  });
+  expect(player.time).toBe(70);
+  expect(player.pauseVideo).toHaveBeenCalledOnce();
+
+  await act(async () => {
+    player.changeState("buffering");
+    player.changeState("playing");
+    player.changeState("paused");
+    await vi.advanceTimersByTimeAsync(31_000);
+  });
+  expect(puts()).toHaveLength(1);
+  expect((await remoteProgress()).sessionId).toBe(winner);
+
+  act(() => {
+    player.time = 71;
+    player.changeState("playing");
+  });
+  await vi.waitFor(() => expect(puts()).toHaveLength(2));
+  const retaken = await remoteProgress();
+  expect(retaken.sessionId).not.toBe(winner);
+  expect(retaken.supersedes).toContain(winner);
+  expect(retaken.positionSeconds).toBe(71);
+
+  async function remoteProgress() {
+    const body = service.groups()[capability][PROGRESS_SYNC_PATH];
+    const { data } = syncEnvelopeSchema.parse(JSON.parse(body));
+    return (await decryptSyncProgress(data, key))[recap.video.id];
+  }
+});
+
 test("an unlinked player saves locally and never calls sync", async () => {
   const fetchSync = vi.fn();
   vi.stubGlobal("fetch", fetchSync);
@@ -249,4 +332,5 @@ class ControlledPlayer {
     this.time = seconds;
   };
   playVideo = vi.fn();
+  pauseVideo = vi.fn();
 }

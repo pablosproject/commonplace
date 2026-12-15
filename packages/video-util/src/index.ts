@@ -1,5 +1,5 @@
 export { decodePreviewHash, encodePreview } from "./preview-link.js";
-export { toBase64Url } from "./link-encoding.js";
+export { PayloadTooLargeError, toBase64Url } from "./link-encoding.js";
 export {
   decryptSyncLibrary,
   decryptSyncProgress,
@@ -8,6 +8,7 @@ export {
   LIBRARY_SYNC_MAX_BODY_BYTES,
   LIBRARY_SYNC_PATH,
   LIBRARY_SYNC_RESOURCE,
+  PLAYBACK_SESSION_HISTORY,
   PROGRESS_SYNC_PATH,
   PROGRESS_SYNC_RESOURCE,
   playbackPositionSchema,
