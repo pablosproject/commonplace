@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useContext, useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { buildShortLinkUrl } from "@commonplace/video-util";
 import { ManageMenu } from "../sharing/ManageMenu";
@@ -15,7 +15,7 @@ import {
 } from "./Library.styles";
 import { LOCAL_STORAGE_NOTICE, sameRecap, type WebRecap } from "./storage";
 import { syncMessages, type SyncStatus } from "./sync";
-import { useLibrary } from "./useLibrary";
+import { RestoringLibraryContext, useLibrary } from "./useLibrary";
 
 type Notice = { text: string; sync?: SyncStatus };
 
@@ -28,6 +28,7 @@ export function RecapActions({
 }) {
   const { recap, management } = webRecap;
   const { entries, error: readError, actions } = useLibrary();
+  const restoring = useContext(RestoringLibraryContext);
   const { open, setOpen, wrapperRef, triggerRef } = usePopover();
   const dialogId = useId();
   const navigate = useNavigate();
@@ -200,7 +201,7 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-primary="true"
-                  disabled={Boolean(readError)}
+                  disabled={Boolean(readError) || restoring}
                   onClick={() => save()}
                 >
                   {entry &&
@@ -212,6 +213,7 @@ export function RecapActions({
                 </Button>
               </>
             ) : null}
+            {restoring ? <Hint>Loading synced recaps…</Hint> : null}
             {confirmation === "replace" ? (
               <div role="group" aria-label="Replace saved recap">
                 <p>
@@ -254,6 +256,7 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-danger="true"
+                  disabled={restoring}
                   onClick={() =>
                     entry.management ? setConfirmation("remove") : remove()
                   }

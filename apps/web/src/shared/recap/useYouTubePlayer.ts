@@ -25,7 +25,6 @@ type YouTubePlayerOptions = {
   events: {
     onReady: () => void;
     onStateChange: (event: { data: number }) => void;
-    onAutoplayBlocked: () => void;
   };
 };
 
@@ -84,7 +83,6 @@ export function useYouTubePlayer({
     let hasPlayed = false;
     let inPlayback = false;
     let latestSessionId: string | undefined;
-    let yielding = false;
     let appSeek:
       | { status: "starting"; expiresAt: number }
       | { status: "buffering" }
@@ -130,7 +128,6 @@ export function useYouTubePlayer({
         return;
       }
 
-      yielding = true;
       session.current = null;
       appSeek = {
         status: "starting",
@@ -190,8 +187,7 @@ export function useYouTubePlayer({
         }
       }
 
-      if (yielding && data === PAUSED) {
-        yielding = false;
+      if (data === PAUSED) {
         appSeek = undefined;
       }
     }
@@ -221,16 +217,9 @@ export function useYouTubePlayer({
                 return;
               }
 
-              const startsPlayback = !inPlayback;
-              if (startsPlayback) {
-                appSeek = {
-                  status: "starting",
-                  expiresAt: performance.now() + SEEK_EVENT_WINDOW_MS,
-                };
-              }
-
+              appSeek = undefined;
               player.seekTo(seconds, true);
-              if (startsPlayback) {
+              if (!inPlayback) {
                 player.playVideo?.();
               }
             };
@@ -257,9 +246,6 @@ export function useYouTubePlayer({
             }, PLAYBACK_POLL_MS);
           },
           onStateChange: ({ data }) => trackState(data),
-          onAutoplayBlocked: () => {
-            appSeek = undefined;
-          },
         },
       });
     });

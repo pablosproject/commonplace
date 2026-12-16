@@ -23,7 +23,10 @@ import { LibraryStorage } from "../src/shared/library/storage";
 import { LibrarySync } from "../src/shared/library/sync";
 import { librarySync } from "../src/shared/library/useLibrary";
 import { adminSource, linkId, recap, shareKey } from "./library-fixtures";
-import { openLibraryPage as open } from "./render-library-page";
+import {
+  clickWhenEnabled,
+  openLibraryPage as open,
+} from "./render-library-page";
 import { memoryStorage, syncService } from "./sync-service";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
@@ -170,7 +173,7 @@ test("a removal reaches other browsers, progress cannot resurrect it, and a new 
 
   open(`/preview${(await encodePreview(first)).hash}`);
   fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await clickWhenEnabled("Save in this browser");
   await vi.waitFor(async () =>
     expect((await syncedLibrary()).entries).toHaveLength(1),
   );
@@ -179,6 +182,55 @@ test("a removal reaches other browsers, progress cannot resurrect it, and a new 
   useDevice("B");
   open("/saved");
   await screen.findByRole("heading", { name: first.video.title });
+});
+
+test("a preview opens while sync is pending and saving waits for the synced library", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  const pairing = await enableSync();
+
+  useDevice("B");
+  localStorage.setItem(
+    PAIRING_KEY,
+    new URL(pairing).hash.slice("#sync=".length),
+  );
+  const respond = service.holdReads();
+  const preview = await encodePreview({ ...first, abstract: "Another take" });
+  open(`/preview${preview.hash}`);
+  fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
+  const save = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Save in this browser",
+  });
+  expect(save.disabled).toBe(true);
+
+  await act(async () => respond());
+  await screen.findByRole("button", { name: "View link recap" });
+  fireEvent.click(screen.getByRole("button", { name: "View link recap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save recap" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  fireEvent.click(screen.getByRole("button", { name: "Replace saved recap" }));
+  await screen.findByText(/Save synced/);
+  expect(localEntries()[0].recap.abstract).toBe("Another take");
+});
+
+test("a saved recap cannot be removed before the open-time sync finishes", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const respond = service.holdReads();
+  open(`/preview${(await encodePreview(first)).hash}`);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Saved recap options" }),
+  );
+  const remove = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Remove from saved",
+  });
+  expect(remove.disabled).toBe(true);
+
+  await act(async () => respond());
+  await waitFor(() => expect(remove.disabled).toBe(false));
 });
 
 test("management credentials stay in the browser that holds them", async () => {
@@ -249,7 +301,7 @@ test("a save rejected as stale rereads the library and keeps what another device
   service.interleave(() => service.write(...competing));
   open(`/preview${(await encodePreview(second)).hash}`);
   fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await clickWhenEnabled("Save in this browser");
   await screen.findByText(/Save synced/);
 
   const expected = [first, second, third].map((recap) => recap.video.title);
@@ -316,7 +368,7 @@ test("a save made while the service is down stays on this device, is shown as pe
   service.goOffline();
   open(`/preview${(await encodePreview(second)).hash}`);
   fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await clickWhenEnabled("Save in this browser");
   await screen.findByText(/Saved on this device, to be synced/);
   expect(localEntries()).toHaveLength(2);
   expect((await syncedLibrary()).entries).toHaveLength(1);

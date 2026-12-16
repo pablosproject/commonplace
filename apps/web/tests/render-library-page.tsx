@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { App } from "../src/App";
 
@@ -11,4 +11,14 @@ export function openLibraryPage(url: string) {
       <App />
     </MemoryRouter>,
   );
+}
+
+export async function clickWhenEnabled(name: string) {
+  const button = screen.getByRole<HTMLButtonElement>("button", { name });
+  await waitFor(() => {
+    if (button.disabled) {
+      throw new Error(`${name} is still disabled`);
+    }
+  });
+  fireEvent.click(button);
 }

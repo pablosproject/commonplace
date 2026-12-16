@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
 import { LibraryStorage, type WebRecap } from "./storage";
 import { LibrarySync } from "./sync";
 
@@ -7,6 +7,7 @@ const library = new LibraryStorage({
   setItem: (key, value) => window.localStorage.setItem(key, value),
 });
 export const librarySync = new LibrarySync(library);
+export const RestoringLibraryContext = createContext(false);
 
 const actions = {
   save(input: WebRecap, replace = false) {

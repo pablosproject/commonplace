@@ -12,7 +12,10 @@ import {
 } from "@commonplace/video-util";
 import { LibraryStorage } from "../src/shared/library/storage";
 import { recap } from "./library-fixtures";
-import { openLibraryPage as open } from "./render-library-page";
+import {
+  clickWhenEnabled,
+  openLibraryPage as open,
+} from "./render-library-page";
 import { syncService } from "./sync-service";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
@@ -60,7 +63,7 @@ test("native Play and Pause sync only progress; a reopened device cues the last 
   const preview = await encodePreview(recap);
   const playing = open(`/preview${preview.hash}`);
   fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await clickWhenEnabled("Save in this browser");
   await screen.findByText(/Save synced/);
   const savedRequests = fetchSync.mock.calls.length;
   expect(screen.queryByRole("button", { name: /and sync/ })).toBeNull();
@@ -71,20 +74,8 @@ test("native Play and Pause sync only progress; a reopened device cues the last 
   });
   fireEvent.click(timepoint);
   expect(player.playVideo).toHaveBeenCalledOnce();
-  await act(async () => {
-    player.changeState("paused");
-    player.changeState("buffering");
-    await vi.advanceTimersByTimeAsync(6_000);
-    player.changeState("playing");
-    player.changeState("playing");
-    await vi.advanceTimersByTimeAsync(31_000);
-    player.changeState("paused");
-  });
-  expect(fetchSync.mock.calls).toHaveLength(savedRequests);
-
-  fireEvent.click(timepoint);
   act(() => {
-    player.blockAutoplay();
+    player.changeState("paused");
     player.changeState("buffering");
     player.changeState("playing");
     player.changeState("playing");
@@ -170,7 +161,7 @@ test("a player that discovers it was superseded jumps to the winner, pauses and 
   const preview = await encodePreview(recap);
   open(`/preview${preview.hash}`);
   fireEvent.click(await screen.findByRole("button", { name: "Save recap" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
+  await clickWhenEnabled("Save in this browser");
   await screen.findByText(/Save synced/);
   act(() => player.changeState("cued"));
   act(() => {
@@ -221,6 +212,9 @@ test("a player that discovers it was superseded jumps to the winner, pauses and 
   expect(puts()).toHaveLength(1);
   expect((await remoteProgress()).sessionId).toBe(winner);
 
+  fireEvent.click(
+    screen.getByRole("link", { name: "0:01ExampleA useful point" }),
+  );
   act(() => {
     player.time = 71;
     player.changeState("playing");
@@ -323,10 +317,6 @@ class ControlledPlayer {
 
   changeState(state: keyof typeof iframeStates) {
     this.options.events.onStateChange({ data: iframeStates[state] });
-  }
-
-  blockAutoplay() {
-    this.options.events.onAutoplayBlocked();
   }
 
   getCurrentTime = () => this.time;

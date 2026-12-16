@@ -28,7 +28,10 @@ import {
   shareKey,
   source,
 } from "./library-fixtures";
-import { openLibraryPage as open } from "./render-library-page";
+import {
+  clickWhenEnabled,
+  openLibraryPage as open,
+} from "./render-library-page";
 
 vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
@@ -213,9 +216,7 @@ test("an unlinked save sends nothing; an opted-in management save syncs only the
 
   open(adminPath);
   await options();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Save administrator access" }),
-  );
+  await clickWhenEnabled("Save administrator access");
   await screen.findByText(/Save synced/);
   expect(readLibrary()[0].management?.ownerSecret).toBe(
     adminSource.management.ownerSecret,

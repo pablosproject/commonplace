@@ -11,6 +11,7 @@ export function syncService() {
   const revisions = new Map<string, string>();
   const expiries = new Map<string, number>();
   let held: (() => void) | undefined;
+  let reads = Promise.resolve();
   let release = Promise.resolve();
   let holding = false;
   let offline = false;
@@ -46,6 +47,10 @@ export function syncService() {
       }
 
       requests++;
+      if (init?.method !== "PUT") {
+        await reads;
+      }
+
       const headers = new Headers(init?.headers);
       const capability =
         headers.get("Authorization")?.slice("Bearer ".length) ?? "";
@@ -115,6 +120,13 @@ export function syncService() {
     },
     interleave(competing: () => void) {
       beforeNextPut = competing;
+    },
+    holdReads() {
+      let answer = () => {};
+      reads = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      return answer;
     },
     holdUploads() {
       holding = true;
