@@ -118,6 +118,7 @@ describe("browser library", () => {
       version: 1,
       entries: [migrated],
       tombstones: {},
+      pendingRemovals: {},
     });
 
     expect(readLibrary()).toEqual(library.getSnapshot().entries);

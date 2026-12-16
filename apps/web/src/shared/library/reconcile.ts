@@ -3,21 +3,27 @@ import type { SyncLibrary, SyncProgress } from "@commonplace/video-util";
 type Entry = SyncLibrary["entries"][number];
 type Position = SyncProgress[string] | undefined;
 type Snapshot = { library: SyncLibrary; progress: SyncProgress };
+type LocalSnapshot = Snapshot & { pendingRemovals: Record<string, string[]> };
 
-export function reconcileLibrary(local: Snapshot, remote: Snapshot) {
+export function reconcileLibrary(local: LocalSnapshot, remote: Snapshot) {
+  const remoteEntries = byVideo(remote.library.entries);
+  const localEntries = byVideo(local.library.entries);
   const tombstones = { ...remote.library.tombstones };
   let libraryChanged = false;
   for (const [videoId, ids] of Object.entries(local.library.tombstones)) {
     const known = tombstones[videoId] ?? [];
-    const union = [...new Set([...known, ...ids])];
+    const accepted = remoteEntries.get(videoId)?.id;
+    const current = ids.filter((id) => {
+      const seen = local.pendingRemovals[id];
+      return !accepted || !seen || seen.includes(accepted);
+    });
+    const union = [...new Set([...known, ...current])];
     if (union.length !== known.length) {
       tombstones[videoId] = union;
       libraryChanged = true;
     }
   }
 
-  const remoteEntries = byVideo(remote.library.entries);
-  const localEntries = byVideo(local.library.entries);
   const entries: Entry[] = [];
   const progress: SyncProgress = {};
   const progressUpdates: SyncProgress = {};

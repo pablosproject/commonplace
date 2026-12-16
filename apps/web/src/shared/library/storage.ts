@@ -36,6 +36,7 @@ const librarySchema = z.strictObject({
   version: z.literal(1),
   entries: z.array(savedRecapSchema.partial({ change: true })),
   tombstones: tombstonesSchema.optional(),
+  pendingRemovals: z.record(z.uuid(), z.array(z.uuid())).optional(),
 });
 
 export type WebRecap = z.infer<typeof webRecapSchema>;
@@ -65,6 +66,7 @@ export function sameRecap(first: Recap, second: Recap) {
 export class LibraryStorage {
   private entries = new Map<string, SavedRecap>();
   private tombstones: SyncLibrary["tombstones"] = {};
+  private pendingRemovals: Record<string, string[]> = {};
   private listeners = new Set<() => void>();
   private raw: string | null = null;
   private snapshot: {
@@ -110,6 +112,7 @@ export class LibraryStorage {
         raw === null ? undefined : librarySchema.parse(JSON.parse(raw));
       const entries = data?.entries ?? [];
       const tombstones = data?.tombstones ?? {};
+      const pendingRemovals = data?.pendingRemovals ?? {};
       const next = new Map<string, SavedRecap>();
       const migratedAt = Date.now();
       for (const entry of entries) {
@@ -126,9 +129,10 @@ export class LibraryStorage {
         next.size !== entries.length ||
         entries.some((entry) => !entry.change)
       ) {
-        this.commit(next, tombstones);
+        this.commit(next, tombstones, pendingRemovals);
       } else {
         this.tombstones = tombstones;
+        this.pendingRemovals = pendingRemovals;
         this.publish(next, null);
       }
     } catch {
@@ -146,13 +150,23 @@ export class LibraryStorage {
     }
   }
 
-  private commit(next: Map<string, SavedRecap>, tombstones = this.tombstones) {
+  private commit(
+    next: Map<string, SavedRecap>,
+    tombstones = this.tombstones,
+    pendingRemovals = this.pendingRemovals,
+  ) {
     const entries = Array.from(next.values());
-    const data = librarySchema.parse({ version: 1, entries, tombstones });
+    const data = librarySchema.parse({
+      version: 1,
+      entries,
+      tombstones,
+      pendingRemovals,
+    });
     const raw = JSON.stringify(data);
     this.storage.setItem(STORAGE_KEY, raw);
     this.raw = raw;
     this.tombstones = tombstones;
+    this.pendingRemovals = pendingRemovals;
     this.publish(next, null);
   }
 
@@ -236,7 +250,11 @@ export class LibraryStorage {
       }
     }
 
-    return { library: { entries, tombstones: this.tombstones }, progress };
+    return {
+      library: { entries, tombstones: this.tombstones },
+      progress,
+      pendingRemovals: this.pendingRemovals,
+    };
   }
 
   applySync({ entries, tombstones }: SyncLibrary, progress: SyncProgress) {
@@ -351,7 +369,16 @@ export class LibraryStorage {
   clearTombstones() {
     this.begin();
     if (Object.keys(this.tombstones).length > 0) {
-      this.commit(this.entries, {});
+      this.commit(this.entries, {}, {});
+    }
+  }
+
+  confirmRemovals(settled: string[]) {
+    this.begin();
+    const pending = Object.entries(this.pendingRemovals);
+    const waiting = pending.filter(([id]) => !settled.includes(id));
+    if (waiting.length < pending.length) {
+      this.commit(this.entries, this.tombstones, Object.fromEntries(waiting));
     }
   }
 
@@ -376,18 +403,29 @@ export class LibraryStorage {
 
   remove(videoId: string, connected = false) {
     this.begin();
-    if (!this.entries.has(videoId)) {
+    const entry = this.entries.get(videoId);
+    if (!entry) {
       return;
     }
 
     const next = new Map(this.entries);
     next.delete(videoId);
-    const tombstones = connected
-      ? {
-          ...this.tombstones,
-          [videoId]: [...(this.tombstones[videoId] ?? []), crypto.randomUUID()],
-        }
-      : this.tombstones;
-    this.commit(next, tombstones);
+    if (!connected) {
+      this.commit(next);
+      return;
+    }
+
+    const removalId = crypto.randomUUID();
+    this.commit(
+      next,
+      {
+        ...this.tombstones,
+        [videoId]: [...(this.tombstones[videoId] ?? []), removalId],
+      },
+      {
+        ...this.pendingRemovals,
+        [removalId]: [entry.change.id, ...entry.change.supersedes],
+      },
+    );
   }
 }

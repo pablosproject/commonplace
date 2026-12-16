@@ -573,6 +573,81 @@ test("the retention terms are shown when sync is activated, not afterwards", asy
   expect(screen.queryByText(terms)).toBeNull();
 });
 
+test.each([
+  { first: "removal", survivors: [] },
+  { first: "save", survivors: ["Newer take"] },
+])(
+  "of a concurrent save and removal, the $first accepted first wins everywhere",
+  async ({ first: acceptedFirst, survivors }) => {
+    const [tablet, phone] = await pairedDevices();
+    tablet.library.save({ recap: { ...first, abstract: "Newer take" } }, true);
+    phone.library.remove(first.video.id, true);
+    const order = acceptedFirst === "save" ? [tablet, phone] : [phone, tablet];
+
+    service.holdUploads();
+    const settled = [];
+    for (const [index, device] of order.entries()) {
+      settled.push(device.sync.sync(true));
+      await vi.waitFor(() => expect(service.heldUploads()).toBe(index + 1));
+    }
+    service.releaseUploads();
+    expect(await Promise.all(settled)).toEqual(["synced", "synced"]);
+
+    for (const device of [phone, tablet, phone]) {
+      await device.sync.sync();
+      expect(abstracts(device.library)).toEqual(survivors);
+    }
+    expect(
+      (await syncedLibrary()).entries.map((entry) => entry.recap.abstract),
+    ).toEqual(survivors);
+  },
+);
+
+test("a removal made after seeing a newer save removes it, and a save made after seeing the removal restores it", async () => {
+  const [tablet, phone] = await pairedDevices();
+  tablet.library.save({ recap: { ...first, abstract: "Newer take" } }, true);
+  await tablet.sync.sync();
+  await phone.sync.sync();
+
+  phone.library.remove(first.video.id, true);
+  await phone.sync.sync();
+  await tablet.sync.sync();
+  expect(abstracts(tablet.library)).toEqual([]);
+
+  tablet.library.save({ recap: first });
+  await tablet.sync.sync();
+  await phone.sync.sync();
+  expect(abstracts(phone.library)).toEqual([first.abstract]);
+});
+
+test("removing a replacement that was never synced removes the synced version too", async () => {
+  const [tablet, phone] = await pairedDevices();
+  phone.library.save({ recap: { ...first, abstract: "Newer take" } }, true);
+  phone.library.remove(first.video.id, true);
+
+  await phone.sync.sync();
+  await tablet.sync.sync();
+
+  expect(abstracts(phone.library)).toEqual([]);
+  expect(abstracts(tablet.library)).toEqual([]);
+});
+
+async function pairedDevices() {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const devices = [tab(), tab(new LibraryStorage(memoryStorage()))];
+  libraries.push(devices[1].library);
+  await devices[1].sync.sync();
+  return devices;
+}
+
+function abstracts(library: LibraryStorage) {
+  return library.getSnapshot().entries.map((entry) => entry.recap.abstract);
+}
+
 async function reopen(name: string) {
   useDevice(name);
   await librarySync.sync();
@@ -582,8 +657,7 @@ function expireRemoteCopy() {
   vi.setSystemTime(Date.now() + SYNC_RETENTION_MS + 1);
 }
 
-function tab() {
-  const library = local();
+function tab(library = local()) {
   return { library, sync: new LibrarySync(library) };
 }
 

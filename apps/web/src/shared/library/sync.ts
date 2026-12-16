@@ -197,7 +197,8 @@ export class LibrarySync {
       library: library?.payload ?? { entries: [], tombstones: {} },
       progress: progress?.payload ?? {},
     };
-    const merged = reconcileLibrary(this.library.syncSnapshot(), remote);
+    const local = this.library.syncSnapshot();
+    const merged = reconcileLibrary(local, remote);
     this.library.applySync(merged.library, merged.progress);
     if (Object.keys(merged.progressUpdates).length > 0) {
       const updated = { ...remote.progress, ...merged.progressUpdates };
@@ -213,6 +214,10 @@ export class LibrarySync {
       await this.upload(connection, LIBRARY_SYNC_PATH, library?.revision, () =>
         encryptSyncLibrary(merged.library, key),
       );
+    }
+
+    if (this.isCurrent(connection)) {
+      this.library.confirmRemovals(Object.keys(local.pendingRemovals));
     }
   }
 
