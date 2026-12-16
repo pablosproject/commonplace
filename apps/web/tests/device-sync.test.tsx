@@ -408,6 +408,23 @@ test("saves and removals made offline are sent when the app is opened again", as
   expect(Object.keys(remote.tombstones)).toEqual([first.video.id]);
 });
 
+test("home shows the sync status of a connected browser instead of the hint", async () => {
+  useDevice("A");
+  local().save({ recap: first });
+  await enableSync();
+  cleanup();
+
+  const home = open("/");
+  await screen.findByText("This browser is connected.");
+  expect(screen.getByRole("link", { name: "View your recaps" })).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Connect devices" })).toBeNull();
+  home.unmount();
+
+  service.goOffline();
+  open("/");
+  await screen.findByText("Saved on this device, to be synced.");
+});
+
 test("a library too large to sync stays whole on this device and leaves the last remote copy untouched", async () => {
   useDevice("A");
   local().save({ recap: first });

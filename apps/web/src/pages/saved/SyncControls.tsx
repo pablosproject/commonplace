@@ -87,7 +87,11 @@ export function SyncControls() {
             Your saved recaps live on your devices. The sync copy expires after
             30 days without changes. Sync is not a backup.
           </p>
-          <Button type="button" onClick={connect}>
+          <Button
+            type="button"
+            autoFocus={location.hash === "#connect"}
+            onClick={connect}
+          >
             {invitation === undefined
               ? "Enable recap sync"
               : "Connect this browser"}

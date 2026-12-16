@@ -584,6 +584,18 @@ test("storage changes update the Home C count while preserving the hero", () => 
   expect(screen.queryByRole("link", { name: "View your recaps" })).toBeNull();
 });
 
+test("home offers device sync with a link to the connect button", () => {
+  open("/");
+  expect(
+    screen.getByText("Sync recaps and playback across your devices."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "View your recaps" })).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Connect devices" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Enable recap sync" }),
+  );
+});
+
 test.each(["corrupt", "blocked"])(
   "%s storage is reported without overwriting it",
   async (mode) => {
