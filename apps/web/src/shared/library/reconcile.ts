@@ -2,7 +2,7 @@ import type { SyncLibrary, SyncProgress } from "@commonplace/video-util";
 
 type Entry = SyncLibrary["entries"][number];
 type Position = SyncProgress[string] | undefined;
-type Snapshot = { library: SyncLibrary; progress: SyncProgress };
+export type Snapshot = { library: SyncLibrary; progress: SyncProgress };
 type LocalSnapshot = Snapshot & { pendingRemovals: Record<string, string[]> };
 
 export function reconcileLibrary(local: LocalSnapshot, remote: Snapshot) {
@@ -67,7 +67,7 @@ export function reconcileLibrary(local: LocalSnapshot, remote: Snapshot) {
   };
 }
 
-function byVideo(entries: Entry[]) {
+export function byVideo(entries: Entry[]) {
   return new Map(entries.map((entry) => [entry.recap.video.id, entry]));
 }
 

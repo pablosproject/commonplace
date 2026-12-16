@@ -6,7 +6,7 @@ export type RecapSection = Recap["sections"][number];
 
 export type PlaybackReport = {
   progress: { sessionId: string; positionSeconds: number };
-  intent: "play" | "progress";
+  intent: "play" | "progress" | "pause";
 };
 
 export type SupersededPlayback = { positionSeconds: number };

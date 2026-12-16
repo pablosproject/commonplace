@@ -22,7 +22,7 @@ const actions = {
   saveTime: library.saveTime.bind(library),
   remove(videoId: string) {
     library.remove(videoId, librarySync.connected);
-    return librarySync.sync(true);
+    return librarySync.sync(true, "remove");
   },
 };
 

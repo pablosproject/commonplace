@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { shortId, syncLog } from "../library/syncLog";
 import type { PlaybackReport, ReportPlayback, SeekRequest } from "./types";
 
 const PLAYBACK_POLL_MS = 500;
@@ -102,7 +103,11 @@ export function useYouTubePlayer({
       return seconds;
     }
 
-    function reportChangedPosition(seconds: number, now: number) {
+    function reportChangedPosition(
+      seconds: number,
+      now: number,
+      intent: "progress" | "pause" = "progress",
+    ) {
       const active = session.current;
       if (!active) {
         return;
@@ -110,11 +115,16 @@ export function useYouTubePlayer({
 
       const positionSeconds = Math.floor(seconds);
       if (active.positionSeconds === positionSeconds) {
+        syncLog("position unchanged: report skipped", {
+          videoId,
+          session: shortId(active.sessionId),
+          positionSeconds,
+        });
         return;
       }
 
       const progress = { sessionId: active.sessionId, positionSeconds };
-      void report({ progress, intent: "progress" });
+      void report({ progress, intent });
       session.current = { ...progress, sentAt: now };
     }
 
@@ -128,6 +138,11 @@ export function useYouTubePlayer({
         return;
       }
 
+      syncLog("superseded: jumping to the winning position and pausing", {
+        videoId,
+        session: shortId(playback.progress.sessionId),
+        positionSeconds: superseded.positionSeconds,
+      });
       session.current = null;
       appSeek = {
         status: "starting",
@@ -163,6 +178,11 @@ export function useYouTubePlayer({
           };
           latestSessionId = progress.sessionId;
           session.current = { ...progress, sentAt: now };
+          syncLog("play starts a session", {
+            videoId,
+            session: shortId(progress.sessionId),
+            positionSeconds: progress.positionSeconds,
+          });
           void report({ progress, intent: "play" });
         }
 
@@ -174,7 +194,7 @@ export function useYouTubePlayer({
         data === UNSTARTED
       ) {
         if (!fromAppSeek && data === PAUSED && seconds !== undefined) {
-          reportChangedPosition(seconds, now);
+          reportChangedPosition(seconds, now, "pause");
         }
 
         inPlayback = false;

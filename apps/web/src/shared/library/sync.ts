@@ -20,6 +20,7 @@ import { z } from "zod";
 import type { PlaybackReport, SupersededPlayback } from "../recap/types";
 import { reconcileLibrary } from "./reconcile";
 import type { LibraryStorage, Playback } from "./storage";
+import { logReconcile, shortId, syncLog, type SyncTrigger } from "./syncLog";
 
 const PAIRING_KEY = "commonplace.library-sync.v1";
 const pairingSchema = z.tuple([syncSecretSchema, syncSecretSchema]);
@@ -77,16 +78,18 @@ export class LibrarySync {
     }
 
     window.localStorage.setItem(PAIRING_KEY, pairing);
-    this.sync();
+    syncLog(invitation ? "paired: joined a group" : "paired: created a group");
+    this.sync(false, "pairing");
   }
 
   disconnect() {
     this.library.clearTombstones();
     window.localStorage.removeItem(PAIRING_KEY);
     this.cancelConnection();
+    syncLog("unlinked");
   }
 
-  sync(changed = false) {
+  sync(changed = false, trigger: SyncTrigger = changed ? "save" : "open") {
     const connection = this.getConnection();
     if (!connection) {
       return;
@@ -94,7 +97,8 @@ export class LibrarySync {
 
     this.clearRetry();
     this.publish({ status: "syncing", pairing: connection.pairing });
-    return this.settle(connection, changed);
+    syncLog("sync started", { trigger });
+    return this.settle(connection, changed, trigger);
   }
 
   get connected() {
@@ -113,6 +117,17 @@ export class LibrarySync {
       return;
     }
 
+    const trigger =
+      report.intent === "progress" ? "progress tick" : report.intent;
+    syncLog("playback reported", {
+      videoId,
+      trigger,
+      session: shortId(report.progress.sessionId),
+      positionSeconds: report.progress.positionSeconds,
+      result: recorded.status,
+      paired: this.connected,
+    });
+
     if (recorded.status === "superseded") {
       return { positionSeconds: recorded.positionSeconds };
     }
@@ -128,7 +143,7 @@ export class LibrarySync {
           connection,
           videoId,
           entryId,
-          report.intent,
+          trigger,
           recorded.position,
         ),
       ),
@@ -141,6 +156,7 @@ export class LibrarySync {
       this.currentPairing() !== this.connection?.pairing
     ) {
       this.cancelConnection();
+      syncLog("pairing changed in another tab");
     }
   };
 
@@ -166,9 +182,13 @@ export class LibrarySync {
     return this.connection;
   }
 
-  private async settle(connection: Connection, changed: boolean) {
+  private async settle(
+    connection: Connection,
+    changed: boolean,
+    trigger: SyncTrigger,
+  ) {
     await this.enqueue(connection, async () => {
-      await retryWhenStale(() => this.reconcileRemote(connection));
+      await retryWhenStale(() => this.reconcileRemote(connection, trigger));
       if (!this.isCurrent(connection)) {
         return;
       }
@@ -183,7 +203,7 @@ export class LibrarySync {
     return this.state.status === "off" ? undefined : this.state.status;
   }
 
-  private async reconcileRemote(connection: Connection) {
+  private async reconcileRemote(connection: Connection, trigger: SyncTrigger) {
     const { key } = connection;
     const [library, progress] = await Promise.all([
       readRemote(LIBRARY_SYNC_PATH, connection, decryptSyncLibrary),
@@ -200,19 +220,29 @@ export class LibrarySync {
     const local = this.library.syncSnapshot();
     const merged = reconcileLibrary(local, remote);
     this.library.applySync(merged.library, merged.progress);
+    logReconcile(local, merged);
+    if (library === null && merged.libraryChanged) {
+      syncLog("group absent or expired: publishing a new generation");
+    }
+
     if (Object.keys(merged.progressUpdates).length > 0) {
       const updated = { ...remote.progress, ...merged.progressUpdates };
       await this.upload(
         connection,
         PROGRESS_SYNC_PATH,
+        trigger,
         progress?.revision,
         () => encryptSyncProgress(updated, key),
       );
     }
 
     if (merged.libraryChanged) {
-      await this.upload(connection, LIBRARY_SYNC_PATH, library?.revision, () =>
-        encryptSyncLibrary(merged.library, key),
+      await this.upload(
+        connection,
+        LIBRARY_SYNC_PATH,
+        trigger,
+        library?.revision,
+        () => encryptSyncLibrary(merged.library, key),
       );
     }
 
@@ -225,7 +255,7 @@ export class LibrarySync {
     connection: Connection,
     videoId: string,
     entryId: string,
-    intent: PlaybackReport["intent"],
+    trigger: "play" | "progress tick" | "pause",
     reported: Playback,
   ): Promise<SupersededPlayback | undefined> {
     const stillSaved = () => this.library.getEntryId(videoId) === entryId;
@@ -237,7 +267,7 @@ export class LibrarySync {
       readRemote(PROGRESS_SYNC_PATH, connection, decryptSyncProgress);
     let remote = await readProgress();
     if (remote === null) {
-      await this.reconcileRemote(connection);
+      await this.reconcileRemote(connection, trigger);
       if (!stillSaved()) {
         return;
       }
@@ -250,7 +280,7 @@ export class LibrarySync {
     const mine =
       local?.sessionId === reported.sessionId
         ? local
-        : intent === "play"
+        : trigger === "play"
           ? reported
           : undefined;
     if (!mine) {
@@ -263,7 +293,7 @@ export class LibrarySync {
       !observed ||
       observed.sessionId === mine.sessionId ||
       mine.supersedes.includes(observed.sessionId);
-    if (!ownsControl && intent === "progress") {
+    if (!ownsControl && trigger !== "play") {
       if (observed.entryId !== entryId) {
         return;
       }
@@ -285,11 +315,12 @@ export class LibrarySync {
     await this.upload(
       connection,
       PROGRESS_SYNC_PATH,
+      trigger,
       remote?.revision,
       () => encryptSyncProgress(progress, connection.key),
       stillSaved,
     );
-    if (intent === "play") {
+    if (trigger === "play") {
       this.library.adoptPlayback(
         videoId,
         entryId,
@@ -301,13 +332,14 @@ export class LibrarySync {
   private async upload(
     connection: Connection,
     path: string,
+    trigger: SyncTrigger,
     revision: string | undefined,
     encrypt: () => Promise<{ data: string }>,
     stillWanted = () => true,
   ) {
     const envelope = await encrypt();
     if (this.isCurrent(connection) && stillWanted()) {
-      await publishRemote(path, connection, revision, envelope);
+      await publishRemote(path, connection, trigger, revision, envelope);
     }
   }
 
@@ -355,6 +387,7 @@ export class LibrarySync {
     }
 
     if (error instanceof PayloadTooLargeError) {
+      syncLog("too large: not retrying");
       this.publish({ status: "too-large", pairing: connection.pairing });
       return;
     }
@@ -363,9 +396,13 @@ export class LibrarySync {
     this.clearRetry();
     const delay =
       RETRY_DELAYS_MS[Math.min(this.failures++, RETRY_DELAYS_MS.length - 1)];
+    syncLog("failed: pending", {
+      error: error instanceof Error ? error.name : "unknown",
+      nextRetryMs: delay,
+    });
     this.retryTimer = window.setTimeout(() => {
       if (this.isCurrent(connection)) {
-        void this.sync();
+        void this.sync(false, "retry");
       }
     }, delay);
   }
@@ -411,6 +448,8 @@ async function retryWhenStale<T>(attempt: () => Promise<T>) {
       ) {
         throw error;
       }
+
+      syncLog("stale: rereading and retrying", { retry: retries + 1 });
     }
   }
 }
@@ -444,10 +483,12 @@ async function readRemote<T>(
     ]),
   });
 
+  const part = partName(path);
   if (response.status === 204) {
-    return response.headers.get(SYNC_GROUP_HEADER) === SYNC_GROUP_ABSENT
-      ? null
-      : undefined;
+    const absent =
+      response.headers.get(SYNC_GROUP_HEADER) === SYNC_GROUP_ABSENT;
+    syncLog("read", { part, result: absent ? "group absent" : "empty" });
+    return absent ? null : undefined;
   }
 
   if (response.status !== 200) {
@@ -456,19 +497,35 @@ async function readRemote<T>(
 
   const revision = syncRevisionSchema.parse(response.headers.get("ETag"));
   const { data } = syncEnvelopeSchema.parse(await response.json());
+  syncLog("read", {
+    part,
+    result: "downloaded",
+    revision: shortId(revision),
+    bytes: data.length,
+  });
   return { revision, payload: await decrypt(data, connection.key) };
 }
 
 async function publishRemote(
   path: string,
   connection: Connection,
+  trigger: SyncTrigger,
   revision: string | undefined,
   envelope: { data: string },
 ) {
   const body = JSON.stringify(envelope);
+  const upload = {
+    part: partName(path),
+    reason: trigger,
+    bytes: body.length,
+    expectedRevision: revision ? shortId(revision) : "none",
+  };
   if (body.length > LIBRARY_SYNC_MAX_BODY_BYTES) {
+    syncLog("upload too large, not sent", upload);
     throw new PayloadTooLargeError();
   }
+
+  syncLog("upload", upload);
 
   const response = await fetch(path, {
     method: "PUT",
@@ -487,16 +544,24 @@ async function publishRemote(
   });
 
   if (response.status === 412) {
+    syncLog("upload stale (412)", upload);
     throw new StaleRevisionError();
   }
 
   if (response.status === 413) {
+    syncLog("upload too large (413)", upload);
     throw new PayloadTooLargeError();
   }
 
   if (response.status !== 204) {
+    syncLog("upload rejected", { ...upload, status: response.status });
     throw new Error("Could not publish the synced payload");
   }
 
-  syncRevisionSchema.parse(response.headers.get("ETag"));
+  const accepted = syncRevisionSchema.parse(response.headers.get("ETag"));
+  syncLog("upload accepted", { ...upload, revision: shortId(accepted) });
+}
+
+function partName(path: string) {
+  return path === LIBRARY_SYNC_PATH ? "library" : "progress";
 }

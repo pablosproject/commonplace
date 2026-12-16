@@ -98,6 +98,10 @@ Two switches, both needed:
 - **Web build:** `VITE_LIBRARY_SYNC=1`. Without it the app shows no sync controls and sends no sync requests. `npm run dev:worker` sets it.
 - **Worker:** an R2 bucket bound as `LIBRARY_SYNC`, and a daily cron trigger for cleanup. In `wrangler.toml` both exist only in `env.dev`; production needs both before sync is enabled there.
 
+## Debugging
+
+To see what sync is doing, run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console; it applies immediately, to any build, and `localStorage.removeItem("commonplace.debug.sync")` turns it off. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools and filter by `[sync]`. They cover reads, reconciliation, uploads with their reason and outcome, retries, playback sessions and pairing. They include video ids and titles, shortened ids and sizes, never the pairing secrets or recap text.
+
 ## Where the code lives
 
 | Side            | Location                                                                      |
