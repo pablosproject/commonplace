@@ -50,16 +50,34 @@ Every valid recap page offers a minimal **+** in its header. Its menu offers **S
 
 When a valid preview or short link opens a video already in the library, the app initially shows the saved recap and resumes its saved playback position. If the link contains a different recap for that video, the viewer can switch to the link's recap and explicitly replace the local copy. Playback progress is shared by video, regardless of which recap is shown. Progress is saved only while a local copy exists, and may lag behind playback by up to approximately five seconds.
 
-The library is stored in `localStorage` for the app's origin, browser and profile. It is not sent to the server, synchronized by Chrome Sync, or backed up. Clearing site data removes the library, and private browsing storage is temporary. The app and YouTube player still require their usual network access; saving is not an offline installation or a video download. Collection-page thumbnails contact YouTube's image service. The homepage does not load the saved videos or their thumbnails. Collection metadata comes only from the saved recap; missing authors are not inferred or fetched.
+The library is stored in `localStorage` for the app's origin, browser and profile. It stays on the device unless you turn on [device sync](#device-sync). It is not synchronized by Chrome Sync or backed up. Clearing site data removes the library, and private browsing storage is temporary. The app and YouTube player still require their usual network access; saving is not an offline installation or a video download. Collection-page thumbnails contact YouTube's image service. The homepage does not load the saved videos or their thumbnails. Collection metadata comes only from the saved recap; missing authors are not inferred or fetched.
 
 Saving a manage link also saves its reading key and owner secret, after an explicit notice. These are readable local browser data, not encrypted at rest: anyone using the same profile, and scripts running on the app's origin, can access them. Each saved recap can hold one set of administrator credentials. Saving a recap with administrator access replaces previous credentials; saving one without access preserves them. Without administrator access, the app does not offer a share link or retain the original link. With access, it reconstructs a reader link without the owner secret. When retained credentials refer to different recap content, the library does not offer that link as the current recap's share link. Opening a reader link never grants management access. The library does not track invalidation or check whether a shared link still works. Invalidation leaves saved content and credentials unchanged; an expired or invalidated reader link reports the normal server error when opened.
 
 Removing a saved video deletes the local recap and all its saved credentials, with confirmation when management access exists; it does not invalidate any links. A `/saved/:videoId` URL only opens a local copy and is not shareable content.
 
+## Device sync
+
+Device sync is off until you enable it on the saved page or confirm a pairing link, and is available only in builds that [enable it](device-sync.md#enabling-sync). Once paired, saved recaps, removals and playback positions are shared between the linked browsers.
+
+**What leaves the device:** the library (complete recaps and removal records) and the playback progress, each compressed and then encrypted in the browser. The key stays on the paired devices.
+
+**What never leaves it:** short-link management credentials (owner secrets and their reading keys). A paired browser receives recaps, not control over their links.
+
+**What the server sees:** the group's secret capability when a browser sends a request (it stores only a hash of it), the size of each encrypted part, when requests happen and when the group expires. It also sees the client IP, used for rate limiting. It cannot see which videos are saved or anything in them.
+
+**The pairing link and QR code are a secret.** Anyone who has either can read and change the synced library, and keep it from expiring by changing it. Browser history, extensions and whatever you use to send the link may retain it. The pairing is kept unencrypted in the browser's storage.
+
+**Retention:** the remote copy expires 30 days after the last change; opening the library does not extend it. Expired data is then deleted by a daily cleanup. A small record with the group's hash and expiry remains.
+
+**Unlinking** stops syncing on that browser and keeps its library. It does not revoke the pairing link, disconnect other browsers, delete the remote copy or recall anything already copied.
+
+**Sync is not a backup.** A browser with local data can rebuild an expired copy; if every local copy is lost after expiry, nothing can be recovered.
+
 ## Current limitations
 
 - Preview links are long and can be truncated by messaging apps.
-- The library is browser-local, without accounts, search, synchronization, or export/import. Server-side short-link records are still deleted after their lifetime.
+- The library has no accounts, search, or export/import, and synchronizes only through opt-in device sync, up to a [size limit](device-sync.md#size-limits). Server-side short-link records are still deleted after their lifetime.
 - Links depend on a compatible web app remaining available at their embedded address.
 - A shared recap cannot be edited. Generate a new link instead.
 
