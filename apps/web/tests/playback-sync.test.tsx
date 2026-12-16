@@ -200,7 +200,7 @@ test("a player that discovers it was superseded jumps to the winner, pauses and 
     player.time = 20;
     await vi.advanceTimersByTimeAsync(31_000);
   });
-  expect(player.time).toBe(70);
+  await vi.waitFor(() => expect(player.time).toBe(70));
   expect(player.pauseVideo).toHaveBeenCalledOnce();
 
   await act(async () => {
