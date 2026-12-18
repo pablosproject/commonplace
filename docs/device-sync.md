@@ -1,114 +1,145 @@
 # Device sync
 
-Device sync keeps saved recaps and playback positions the same across paired browsers, without accounts. It is opt-in: each browser keeps its own library as the source of truth, and the Worker holds an encrypted copy that browsers reconcile with. The devices don't need to be online at the same time. This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`), and records the decisions behind it. See [sharing and privacy](sharing.md#device-sync) for what leaves the device.
+Device sync lets one person move between phone, desktop and tablet: the same saved recaps, and each video resumes where it was left. There are no accounts. It is opt-in, and it is **best effort**, not a multiplayer system and not a backup: each online copy has a version, the first write wins, and a browser that arrives late updates itself and applies its action again. The devices don't need to be online at the same time.
 
-Status: payload version `v: 2`, API `v1`. Disabled unless enabled at [build and deploy time](#enabling-sync).
+This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It is disabled unless [enabled](#enabling-sync).
 
 ## Pairing
 
 The browsers that share a library form a **sync group**, defined by two random 32-byte secrets in base64url:
 
-| Secret     | Use                                   | Sent to the server |
-| ---------- | ------------------------------------- | ------------------ |
-| capability | authorizes reading and writing        | yes, as a bearer   |
-| key        | encrypts and decrypts both sync parts | never              |
+| Secret          | Use                                               | Sent to the server |
+| --------------- | ------------------------------------------------- | ------------------ |
+| `pairingKey`    | identifies the group, authorizes reads and writes | yes, as a bearer   |
+| `encryptionKey` | encrypts and decrypts the data on the devices     | never              |
 
-The **pairing link** carries both in its fragment: `/saved#sync=<capability>.<key>`. It is offered as a link and as a locally generated QR code by every paired browser, so there is no primary device. Opening it connects nothing until the user confirms. Anyone who has it can read and change the synced library.
+The **pairing link** is `/saved#sync=<pairingKey>.<encryptionKey>`. Every connected browser offers it as a link and as a locally generated QR code, so there is no primary device. Opening it connects nothing until the user confirms.
 
-Unlinking a browser forgets the pairing and its removal records and cancels pending uploads. The local library stays. Other browsers stay linked and the link is not revoked. To leave an exposed link behind, unlink each browser and create a new group.
+- **Creating a group** uploads the local library.
+- **Joining** merges the local library with the online one. Each local recap is an [add](#save-and-remove): for a video on both sides, the whole online copy wins, management access included.
+- **Joining fails if the group has no online library** (never created, or expired). Open Commonplace on a connected device first, then use the same link again.
+- **A failed pairing changes nothing:** the browser stays unconnected, with its recaps as they were.
 
-## Payload parts
+**Unlinking** forgets the pairing and keeps the local library. It does not revoke the link or affect other browsers. To leave an exposed link behind, unlink every browser and create a new group. A connected browser must be unlinked before it can join another group.
 
-A group has two parts, each encrypted and revised independently, so playback updates don't re-upload recap text.
+## Data
 
-| Part       | Plaintext                                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `library`  | one entry per video (complete recap, change id, superseded change ids, save date, whether explicitly saved) and removal records |
-| `progress` | per video: entry id, position, playback session id, sequence, Play date and superseded session ids                              |
+In the browser, the library stays in `commonplace.library.v1`, in the same format as without sync. A connected browser also has `commonplace.library-sync.v1`:
 
-Management credentials are in neither part. The schemas are in `packages/video-util/src/library-sync.ts`.
+```ts
+type SyncState = {
+  pairing: string; // "<pairingKey>.<encryptionKey>"
+  libraryVersion: number; // last online version received or sent
+  progressVersion: number; // 0 = never synced
+};
+```
 
-Each part is `JSON → deflate-raw → AES-256-GCM → base64url`, with a new 12-byte initialization vector stored in front, as for [short links](short-link.md#encryption). The part's name and version are bound as additional authenticated data, so one part cannot be passed off as the other.
+Online, a group is two R2 objects, so that updating a position does not upload the recaps again:
+
+```
+v1/<base64url SHA-256 of pairingKey>/library
+v1/<base64url SHA-256 of pairingKey>/progress
+    body:           JSON → deflate-raw → AES-256-GCM → base64url
+    customMetadata: { version: "12" }
+```
+
+```ts
+type SyncLibrary = { v: 1; entries: Omit<SavedRecap, "positionSeconds">[] };
+type SyncProgress = { v: 1; positions: Record<VideoId, number> };
+```
+
+The library includes short-link management access. Encryption is the same as for [short links](short-link.md#encryption), with a new 12-byte initialization vector for every write.
 
 ## API
 
-`GET` and `PUT` on `/api/sync/v1/library` and `/api/sync/v1/progress`, with `Authorization: Bearer <capability>`. The body in both directions is `{ "data": "<base64url>" }`. The `ETag` of a part is its revision.
+`GET` and `PUT` on `/api/sync/v1/{library|progress}`, with `Authorization: Bearer <pairingKey>`. A record is `{ "version": <integer, 1 or more>, "data": "<base64url>" }`.
 
-| Request | Conditions                               | Responses                                                                                                  |
-| ------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `GET`   | optional `If-None-Match: <ETag>`         | `200` data and `ETag`; `304` unchanged; `204` no data, with `Sync-Group: absent` if there is no live group |
-| `PUT`   | `If-Match: <ETag>` or `If-None-Match: *` | `204` and new `ETag`; `412` stale revision; `428` no condition                                             |
+| Request                                       | Responses                                                                    |
+| --------------------------------------------- | ---------------------------------------------------------------------------- |
+| `GET`, optional `If-None-Match: "<version>"`  | `304` same version; `200` with the record otherwise; `204` absent or expired |
+| `PUT` with a record, at most 1 MiB as a whole | `204` accepted; `409` the stored version is equal or higher; `413` too large |
 
-Other responses: `400` invalid request, `401` missing capability, `413` too large, `429` rate limited, `404` when the deployment has no sync storage. Sync requests count against the same per-IP rate limit as short-link reads.
+Other responses: `400` invalid request, `401` missing or malformed key, `404` when the deployment has no sync storage, `429` rate limited. Sync requests share the per-IP rate limit of short-link reads, and opening a page costs two.
 
-## Revisions and conditional writes
+The version check and the write are atomic (a conditional R2 write): of two simultaneous writes of one version, one is accepted.
 
-Every write names the revision it replaces and is applied by R2 as a compare-and-swap on one whole object. A rejected write changes nothing. The client then rereads, reconciles and retries what is still valid, up to five times. Precedence comes from the order in which the service accepts writes and from what each change supersedes, never from upload time or from comparing when two devices wrote.
+## Sync rules
 
-Saves and removals apply locally first and sync immediately. If the service fails, they stay pending and are retried with backoff (2 seconds up to every 5 minutes) and at the next open. Updates from other browsers arrive when the app opens and whenever the browser syncs its own changes; there is no live push. Tabs of one browser reread local storage before each change, so a stale tab cannot overwrite another.
+### Refresh
 
-While the opening sync runs, `/saved/:videoId` waits for it, and saving or removing is disabled, so a change cannot be made against an outdated library. Share and preview pages render without waiting.
+A connected browser refreshes when the app opens, when the page changes, when the user returns to the tab, and before a save or remove. It reads `library` first, then `progress`, and compares the online version with its own:
 
-## Reconciliation
+| Online          | Action                          |
+| --------------- | ------------------------------- |
+| higher          | download it and replace my copy |
+| equal           | nothing                         |
+| lower or absent | upload mine                     |
 
-- **First pairing** takes the union of both libraries. A removal already recorded in the group also applies to the joining browser's copy of that video.
-- **Replacements.** A save records the versions it replaces, and supersedes them.
-- **Duplicates.** Between two independent copies of a video, one whole copy wins, recap and position together: the last intentional Play, then the last explicit save, then the latest generation date.
-- **Removals** leave a removal record (video and ids, no text), kept after delivery. A progress update or an old copy cannot bring the video back; only a new explicit save that has seen the removal can.
-- **Concurrent save and removal** of a video: the change the service accepts first wins.
-- **Entries saved before change metadata existed** are dated once, when first migrated, and count as explicit saves at that time.
+Local versions move only with an accepted upload or a download. On the first sync of positions, online and local ones are merged (the online one wins) and uploaded.
 
-## Playback sessions
+`/saved/:videoId` waits for the refresh only when the recap is not on the device yet. Other pages don't wait. There is no push from the server.
 
-An intentional Play starts a playback session for that video. The player's native Play, including a resume from an earlier position, is one; so is a timestamp click that starts a paused player. A timestamp click during playback continues the current session. Buffering, cueing and seeks made by sync start no session.
+### Save and Remove
 
-- The position is published on Play, on pause and about every 30 seconds while playing, if it changed. Timestamp clicks are published like any other playback.
-- Between competing sessions for one video, the order in which the service accepts their Plays wins. A new Play can take control back; a late retry of an older session cannot.
-- A superseded player learns of it at its next write. It seeks to the winner's position, pauses and discards its pending progress.
-- Within a session, a per-write sequence number orders positions, so a browser that only adopted a position cannot rewind the player that owns it.
-- Sessions on different videos are independent.
+The browser refreshes, applies the action locally, then uploads with version + 1. If another device wrote first (`409`), it repeats, at most 3 times. Recaps are compared by video id:
 
-The YouTube IFrame API reports player states, not who caused them, so telling a sync seek from a user's action is best effort.
+| Action                         | Video online          | Video not online |
+| ------------------------------ | --------------------- | ---------------- |
+| add                            | the online copy stays | adds it          |
+| replace, confirmed by the user | replaces it           | adds it          |
+| remove                         | deletes it            | no effect        |
 
-## Size limits
+- **Adding the same recap again changes nothing**, management access included: saving from a manage link does not add the credentials to a copy that is already there. To store them, remove the recap and save it again from that link.
+- **Adding a different recap** of a video asks the user to confirm a replacement. Until then nothing changes.
 
-| Limit               | Value               |
-| ------------------- | ------------------- |
-| Encrypted, per part | 1 MiB request body  |
-| Plaintext, per part | 8 MiB, uncompressed |
+All network work of one browser runs inside one [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and local storage is read again before every change, so two tabs cannot overwrite each other. Each request times out after 5 seconds.
 
-Measured on synthetic libraries built from `data/samples`: a typical recap (about 12 KiB of JSON) adds 3.7–4.4 KiB to the encrypted library, a long one (about 41 KiB) 6.3–12.7 KiB. The limit therefore holds about 230 typical or 80 long recaps. Progress adds about 0.2 KiB per video.
+### Playback
 
-Over the limit, the app reports that the library is too large to sync. Saves stay local, nothing is truncated or removed, and the last accepted remote copy stays intact. Browser storage holds more than sync does (about 500 typical recaps in Chrome).
+- The position is sent on pause and about every 30 seconds, if it changed. A failed send shows no warning: the next one carries the newer position.
+- Sync never stops or moves a playing video. A player that is not playing moves to the synced position after a refresh, without starting.
+- A recap removed on another device stays on screen until the user leaves it. Its player does not bring it back.
 
-## Expiry and rebuild
+## When sync fails
 
-A group has one expiry: 30 days after the last accepted write to either part. Reads and rejected writes don't renew it. A progress write keeps the library available without rewriting it. Renewals less than a minute apart are skipped.
+If the service cannot be reached, the action still applies on this device and the app says it was not synced. There is **no queue**: the change goes out with the next accepted upload from this device. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
 
-The Worker keeps a small record per group, `{ generation, expiresAt }`, and stores the parts under that generation. After expiry both parts are unavailable. A daily scheduled job deletes expired or replaced parts, an hour or more after expiry; the group record itself remains.
+Also accepted:
 
-The next write from a paired browser with data opens a new generation. It republishes the same change ids, so rebuilding does not count as saving again, and other browsers reconcile with it when they return. A browser that never had data writes nothing; an intentionally emptied library is valid state and is republished. The rebuilt copy can be out of date until the other browsers return.
+- A video playing on two devices keeps the last accepted position.
+- A tab left in front while you watch elsewhere resumes from its old position when you press Play.
+- After expiry, an out-of-date device can upload first, and some newer changes can be lost.
 
-Sync is not a backup: if every local copy is lost and the remote one has expired, the pairing link recovers nothing.
+## Size limit
+
+The limit is 1 MiB per encrypted part (and 8 MiB of JSON before compression). A typical recap takes 3 to 6 KiB of it, so the library holds about 200.
+
+Over the limit, the save stays on this device and is not sent, and the app says so. The online copy is left as it was. The general rule still applies: a later change from another device can replace the local library. A library too large to upload cannot be paired.
+
+## Expiry
+
+The online copy is deleted 30 days after its last write, by an R2 lifecycle rule. Reads don't extend it, and the two parts expire separately. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
 
 ## Enabling sync
 
-Two switches, both needed:
+`npm run dev:worker` enables sync with a local bucket. Production needs all of these:
 
-- **Web build:** `VITE_LIBRARY_SYNC=1`. Without it the app shows no sync controls and sends no sync requests. `npm run dev:worker` sets it.
-- **Worker:** an R2 bucket bound as `LIBRARY_SYNC`, and a daily cron trigger for cleanup. In `wrangler.toml` both exist only in `env.dev`; production needs both before sync is enabled there.
+1. Create the bucket: `npx wrangler r2 bucket create <bucket>`.
+2. Add the expiry rule, which `wrangler.toml` cannot declare: `npx wrangler r2 bucket lifecycle add <bucket> expire-sync v1/ --expire-days 30`. R2 usually deletes an object within 24 hours after it expires.
+3. Bind the bucket as `LIBRARY_SYNC` at the top level of `wrangler.toml` (today only `env.dev` has it). Without the binding, the API answers `404`.
+4. Set `VITE_LIBRARY_SYNC=1` on the web build step of the deploy job in `.github/workflows/ci.yml`. Without it, the app shows no sync controls and sends no sync requests.
 
 ## Debugging
 
-To see what sync is doing, run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console; it applies immediately, to any build, and `localStorage.removeItem("commonplace.debug.sync")` turns it off. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools and filter by `[sync]`. They cover reads, reconciliation, uploads with their reason and outcome, retries, playback sessions and pairing. They include video ids and titles, shortened ids and sizes, never the pairing secrets or recap text.
+Run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console, and `localStorage.removeItem("commonplace.debug.sync")` to stop. It works in any build. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
 
 ## Where the code lives
 
-| Side            | Location                                                                      |
-| --------------- | ----------------------------------------------------------------------------- |
-| Shared contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts`                |
-| Web client      | `apps/web/src/shared/library/` (`sync.ts`, `reconcile.ts`, `storage.ts`)      |
-| Pairing UI      | `apps/web/src/pages/saved/SyncControls.tsx`                                   |
-| Playback        | `apps/web/src/shared/recap/useYouTubePlayer.ts`                               |
-| Worker          | `apps/worker/src/` (`librarySync.ts` routes, `syncGroups.ts` groups, cleanup) |
-| Tests           | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`                    |
+| Side         | Location                                                       |
+| ------------ | -------------------------------------------------------------- |
+| API contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts` |
+| Web client   | `apps/web/src/shared/library/` (`sync.ts`, `storage.ts`)       |
+| Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                    |
+| Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                |
+| Worker       | `apps/worker/src/librarySync.ts`                               |
+| Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`     |
