@@ -73,9 +73,8 @@ export function useYouTubePlayer({
     let syncTimer: number | null = null;
     let playerState = UNSTARTED;
     let hasPlayed = false;
-    let loadedSecond = Math.floor(startAtSeconds);
     let publishedSeconds: number | undefined;
-    let reportedSecond = loadedSecond;
+    let reportedSecond = Math.floor(startAtSeconds);
     let reportedAt: number | undefined;
 
     function currentTime() {
@@ -134,7 +133,7 @@ export function useYouTubePlayer({
       }
 
       const second = Math.floor(position);
-      const ownSeconds = hasPlayed ? currentTime() : loadedSecond;
+      const ownSeconds = hasPlayed ? currentTime() : reportedSecond;
       if (ownSeconds !== undefined && Math.floor(ownSeconds) === second) {
         return;
       }
@@ -142,7 +141,6 @@ export function useYouTubePlayer({
       player.cueVideoById({ videoId, startSeconds: second });
       playerState = CUED;
       hasPlayed = false;
-      loadedSecond = second;
       reportedSecond = second;
       reportedAt = undefined;
       onPlaybackTime(second);

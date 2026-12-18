@@ -176,18 +176,23 @@ export class LibraryStorage {
       return;
     }
 
-    this.read();
-    const entry = this.entries.get(videoId);
-    if (
-      !entry ||
-      Math.abs((entry.positionSeconds ?? 0) - positionSeconds) < 5
-    ) {
+    this.assertReadable();
+    if (!this.hasMoved(videoId, positionSeconds)) {
       return;
     }
 
-    const next = new Map(this.entries);
-    next.set(videoId, { ...entry, positionSeconds });
-    this.commit(next);
+    this.read();
+    if (this.hasMoved(videoId, positionSeconds)) {
+      this.setPositions({ [videoId]: positionSeconds });
+    }
+  }
+
+  private hasMoved(videoId: string, positionSeconds: number) {
+    const entry = this.entries.get(videoId);
+    return (
+      entry !== undefined &&
+      Math.abs((entry.positionSeconds ?? 0) - positionSeconds) >= 5
+    );
   }
 
   replaceEntries(entries: Omit<SavedRecap, "positionSeconds">[]) {
@@ -208,14 +213,18 @@ export class LibraryStorage {
   setPositions(positions: Record<string, number>) {
     this.read();
     const next = new Map(this.entries);
+    let changed = false;
     for (const [videoId, positionSeconds] of Object.entries(positions)) {
       const entry = next.get(videoId);
-      if (entry) {
+      if (entry && entry.positionSeconds !== positionSeconds) {
         next.set(videoId, { ...entry, positionSeconds });
+        changed = true;
       }
     }
 
-    this.commit(next);
+    if (changed) {
+      this.commit(next);
+    }
   }
 
   remove(videoId: string) {

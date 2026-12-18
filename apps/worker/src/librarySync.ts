@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { rateLimit } from "./rateLimit";
+import { sha256 } from "./sha256";
 
 const PART_ROUTE = `/:part{${SYNC_PARTS.join("|")}}`;
 const versionTagSchema = z.string().regex(/^"(0|[1-9]\d*)"$/);
@@ -40,15 +41,9 @@ librarySync.use(
       return c.json({ error: "Unauthorized" }, 401);
     }
 
-    const digest = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(pairingKey.data),
-    );
+    const group = toBase64Url(await sha256(pairingKey.data));
     c.set("bucket", bucket);
-    c.set(
-      "key",
-      `v1/${toBase64Url(new Uint8Array(digest))}/${c.req.param("part")}`,
-    );
+    c.set("key", `v1/${group}/${c.req.param("part")}`);
 
     return next();
   },

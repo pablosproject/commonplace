@@ -24,11 +24,12 @@ const ATTEMPTS = 4;
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_PLAINTEXT_BYTES = 8 * 1024 * 1024;
 
-const pairingSchema = z.tuple([syncSecretSchema, syncSecretSchema]);
+const pairingKeysSchema = z.tuple([syncSecretSchema, syncSecretSchema]);
+const pairingSchema = z
+  .string()
+  .refine((value) => pairingKeysSchema.safeParse(value.split(".")).success);
 const stateSchema = z.strictObject({
-  pairing: z
-    .string()
-    .refine((value) => pairingSchema.safeParse(value.split(".")).success),
+  pairing: pairingSchema,
   libraryVersion: z.int().positive(),
   progressVersion: z.int().nonnegative(),
 });
@@ -183,7 +184,7 @@ export class LibrarySync {
 
     const pairing =
       invitation ?? `${generateEncryptionKey()}.${generateEncryptionKey()}`;
-    pairingSchema.parse(pairing.split("."));
+    pairingSchema.parse(pairing);
 
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       let online: z.infer<typeof syncLibrarySchema>["entries"] = [];
@@ -444,13 +445,18 @@ export class LibrarySync {
   }
 }
 
+function pairingKeys(pairing: string) {
+  const [pairingKey, encryptionKey] = pairing.split(".");
+  return { pairingKey, encryptionKey };
+}
+
 async function readPart<T>(
   part: SyncPart,
   schema: z.ZodType<T>,
   pairing: string,
   version: number,
 ) {
-  const [, encryptionKey] = pairing.split(".");
+  const { encryptionKey } = pairingKeys(pairing);
   const response = await requestPart(part, pairing, {
     headers: version ? { "If-None-Match": `"${version}"` } : {},
   });
@@ -481,7 +487,7 @@ async function writePart(
   version: number,
   value: unknown,
 ) {
-  const [, encryptionKey] = pairing.split(".");
+  const { encryptionKey } = pairingKeys(pairing);
   const data = await encryptJson(value, encryptionKey, MAX_PLAINTEXT_BYTES);
   const body = JSON.stringify({ version, data });
   if (body.length > SYNC_MAX_BODY_BYTES) {
@@ -516,7 +522,7 @@ function requestPart(
   pairing: string,
   init: RequestInit & { headers: Record<string, string> },
 ) {
-  const [pairingKey] = pairing.split(".");
+  const { pairingKey } = pairingKeys(pairing);
   return fetch(`${SYNC_PATH}/${part}`, {
     ...init,
     headers: { ...init.headers, Authorization: `Bearer ${pairingKey}` },
