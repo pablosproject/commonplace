@@ -1,23 +1,17 @@
 // @vitest-environment jsdom
-import { Blob } from "node:buffer";
-import { webcrypto } from "node:crypto";
 import type { ReactNode } from "react";
 import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  decodePreviewHash,
-  decryptSyncLibrary,
-  LIBRARY_SYNC_PATH,
-  PROGRESS_SYNC_PATH,
-  syncEnvelopeSchema,
-  type Recap,
-} from "@commonplace/video-util";
+import { decodePreviewHash, type Recap } from "@commonplace/video-util";
+import { App } from "../src/App";
 import { loadSharedRecap, invalidateLink } from "../src/shared/sharing/api";
 import { LibraryStorage } from "../src/shared/library/storage";
 import {
@@ -28,12 +22,6 @@ import {
   shareKey,
   source,
 } from "./library-fixtures";
-import {
-  clickWhenEnabled,
-  openLibraryPage as open,
-} from "./render-library-page";
-
-vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
 
 vi.mock("@commonplace/video-util", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@commonplace/video-util")>()),
@@ -106,6 +94,16 @@ const writeText = vi.fn(async (_text: string) => {});
 const path = source.url;
 const adminPath = `${path}&m=${adminSource.management.ownerSecret}`;
 
+function open(url: string) {
+  window.dispatchEvent(
+    new StorageEvent("storage", { key: "commonplace.library.v1" }),
+  );
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <App />
+    </MemoryRouter>,
+  );
+}
 async function options() {
   const trigger = await screen.findByRole("button", {
     name: /^(Save recap|Saved recap options)$/,
@@ -169,78 +167,6 @@ test("admin saving is explicit through the header plus, with no panel in the not
     ...adminSource.management,
     linkId,
     key: shareKey,
-  });
-});
-
-test("a malformed pairing link does not connect or contact the service", () => {
-  const fetchSync = vi.fn();
-  vi.stubGlobal("fetch", fetchSync);
-  open("/saved#sync=invalid");
-  fireEvent.click(screen.getByRole("button", { name: "Connect this browser" }));
-  expect(screen.getByRole("alert").textContent).toMatch(/Could not connect/);
-  expect(fetchSync).not.toHaveBeenCalled();
-});
-
-test("an unlinked save sends nothing; an opted-in management save syncs only the recap", async () => {
-  const fetchSync = vi.fn(
-    async (_url: string, init?: RequestInit) =>
-      new Response(null, {
-        status: 204,
-        headers: init?.method === "PUT" ? { ETag: `"${"a".repeat(32)}"` } : {},
-      }),
-  );
-  vi.stubGlobal("fetch", fetchSync);
-  vi.stubGlobal("crypto", webcrypto);
-  vi.stubGlobal("Blob", Blob);
-  const reader = open(path);
-  await options();
-  fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
-  expect(readLibrary()).toHaveLength(1);
-  expect(fetchSync).not.toHaveBeenCalled();
-  reader.unmount();
-
-  const collection = open("/saved");
-  fireEvent.click(screen.getByRole("button", { name: "Enable recap sync" }));
-  await screen.findByText("This browser is connected.");
-  expect(fetchSync.mock.calls.map(([url]) => url)).toEqual([
-    LIBRARY_SYNC_PATH,
-    PROGRESS_SYNC_PATH,
-    LIBRARY_SYNC_PATH,
-  ]);
-  const pairing =
-    screen.getByDisplayValue(/^http.*#sync=/).getAttribute("value") ?? "";
-  const [capability, key] = new URL(pairing).hash
-    .slice("#sync=".length)
-    .split(".");
-  collection.unmount();
-
-  open(adminPath);
-  await options();
-  await clickWhenEnabled("Save administrator access");
-  await screen.findByText(/Save synced/);
-  expect(readLibrary()[0].management?.ownerSecret).toBe(
-    adminSource.management.ownerSecret,
-  );
-
-  const put = fetchSync.mock.calls
-    .filter(([, init]) => init?.method === "PUT")
-    .at(-1);
-  expect(put?.[0]).toBe(LIBRARY_SYNC_PATH);
-  expect(new Headers(put?.[1]?.headers).get("Authorization")).toBe(
-    `Bearer ${capability}`,
-  );
-  const { data } = syncEnvelopeSchema.parse(JSON.parse(String(put?.[1]?.body)));
-  expect(await decryptSyncLibrary(data, key)).toEqual({
-    entries: [
-      {
-        recap,
-        id: expect.any(String),
-        supersedes: [expect.any(String)],
-        savedAt: expect.any(Number),
-        explicitlySaved: true,
-      },
-    ],
-    tombstones: {},
   });
 });
 
@@ -582,18 +508,6 @@ test("storage changes update the Home C count while preserving the hero", () => 
     );
   });
   expect(screen.queryByRole("link", { name: "View your recaps" })).toBeNull();
-});
-
-test("home offers device sync with a link to the connect button", () => {
-  open("/");
-  expect(
-    screen.getByText("Sync recaps and playback across your devices."),
-  ).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "View your recaps" })).toBeNull();
-  fireEvent.click(screen.getByRole("link", { name: "Connect devices" }));
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Enable recap sync" }),
-  );
 });
 
 test.each(["corrupt", "blocked"])(

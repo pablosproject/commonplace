@@ -102,27 +102,11 @@ describe("browser library", () => {
       JSON.stringify({ version: 1, entries: [original, latest] }),
     );
 
-    const migrated = {
-      ...latest,
-      change: {
-        id: expect.any(String),
-        supersedes: [],
-        savedAt: expect.any(Number),
-        explicitlySaved: true,
-      },
-    };
     const library = newTestLibrary();
-    expect(library.getSnapshot().entries).toEqual([migrated]);
-    const stored = localStorage.getItem("commonplace.library.v1");
-    expect(JSON.parse(stored ?? "null")).toEqual({
-      version: 1,
-      entries: [migrated],
-      tombstones: {},
-      pendingRemovals: {},
-    });
-
-    expect(readLibrary()).toEqual(library.getSnapshot().entries);
-    expect(localStorage.getItem("commonplace.library.v1")).toBe(stored);
+    expect(library.getSnapshot().entries).toEqual([latest]);
+    expect(
+      JSON.parse(localStorage.getItem("commonplace.library.v1") ?? "null"),
+    ).toEqual({ version: 1, entries: [latest] });
   });
 
   test("preserves duplicate data when the cleanup write fails", () => {
@@ -172,7 +156,7 @@ describe("browser library", () => {
 
   test("saves optional management credentials separately from the recap", () => {
     const result: SaveRecapResult = saveRecap(recap, adminSource);
-    expect(result.status).toBe("saved");
+    expect(result).toBe("saved");
     expect(readLibrary()[0].management).toEqual({
       ...adminSource.management,
       linkId,
@@ -197,7 +181,7 @@ describe("browser library", () => {
 
   test("stores a complete recap without a link, surviving reloads without a server", () => {
     expect(readLibrary()).toEqual([]);
-    expect(saveRecap(recap, source).status).toBe("saved");
+    expect(saveRecap(recap, source)).toBe("saved");
     expect(readLibrary()[0].recap).toEqual(recap);
     expect(readLibrary()[0].management).toBeUndefined();
   });
@@ -214,7 +198,7 @@ describe("browser library", () => {
     saveRecap(recap, adminSource);
     const next = { ...recap, abstract: "A different summary" };
     const nextSource = { url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}` };
-    expect(saveRecap(next, nextSource).status).toBe("replacement-required");
+    expect(saveRecap(next, nextSource)).toBe("replacement-required");
     expect(readLibrary()[0].recap).toEqual(recap);
     saveRecap(next, nextSource, true);
     const [entry] = readLibrary();
@@ -245,7 +229,7 @@ describe("browser library", () => {
       url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}`,
       management: { ...adminSource.management, ownerSecret: "x".repeat(43) },
     };
-    expect(saveRecap(recap, next).status).toBe("saved");
+    expect(saveRecap(recap, next)).toBe("saved");
     expect(readLibrary()[0].management).toEqual({
       ...next.management,
       linkId: "BBBBBBBBBBBBBBBBBBBBBB",
@@ -259,9 +243,7 @@ describe("browser library", () => {
       ...adminSource.management,
       ownerSecret: "x".repeat(43),
     };
-    expect(saveRecap(recap, { ...adminSource, management }).status).toBe(
-      "saved",
-    );
+    expect(saveRecap(recap, { ...adminSource, management })).toBe("saved");
     expect(readLibrary()[0].management).toEqual({
       ...management,
       linkId,
@@ -376,36 +358,5 @@ describe("browser library", () => {
     expect(localStorage.getItem("commonplace.library.v1")).toBe(original);
     expect(() => removeSavedRecap(recap.video.id)).toThrow();
     expect(localStorage.getItem("commonplace.library.v1")).toBe(original);
-  });
-
-  test("tabs sharing a storage never overwrite each other from stale memory", () => {
-    const other = {
-      ...recap,
-      video: { ...recap.video, id: "bbbbbbbbbbb", title: "Second video" },
-    };
-    const tabs = [newTestLibrary(), newTestLibrary()];
-
-    tabs[0].save({ recap });
-    tabs[1].save({ recap: other });
-    expect(readLibrary().map((entry) => entry.recap.video.id)).toEqual([
-      recap.video.id,
-      other.video.id,
-    ]);
-
-    tabs[0].saveTime(other.video.id, 40);
-    tabs[1].remove(recap.video.id, true);
-    tabs[0].recordPlayback(other.video.id, readLibrary()[0].change.id, {
-      intent: "play",
-      progress: { sessionId: crypto.randomUUID(), positionSeconds: 41 },
-    });
-    expect(
-      readLibrary().map((entry) => [
-        entry.recap.video.id,
-        entry.positionSeconds,
-      ]),
-    ).toEqual([[other.video.id, 41]]);
-    expect(Object.keys(tabs[0].syncSnapshot().library.tombstones)).toEqual([
-      recap.video.id,
-    ]);
   });
 });

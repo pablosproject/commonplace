@@ -202,21 +202,4 @@ export const LocalNotice = styled.details`
     max-width: 740px;
     margin: 10px 0 0;
   }
-  button {
-    margin-top: 10px;
-  }
-`;
-
-export const PairingField = styled.label`
-  display: grid;
-  gap: 4px;
-  margin-top: 10px;
-  input {
-    width: 100%;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px;
-    color: var(--text);
-    background: var(--surface);
-  }
 `;

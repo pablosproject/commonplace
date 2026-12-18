@@ -2,10 +2,10 @@ import { styled } from "@linaria/react";
 import { Link, useSearchParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { ErrorNotice } from "../../shared/library/Library.styles";
+import { LOCAL_STORAGE_NOTICE } from "../../shared/library/storage";
 import { useLibrary } from "../../shared/library/useLibrary";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
 import { TopBar } from "../../shared/ui/TopBar";
-import { SyncControls } from "./SyncControls";
 import {
   Count,
   Empty,
@@ -14,6 +14,7 @@ import {
   EntryText,
   Heading,
   LibraryMain,
+  LocalNotice,
   Meta,
   Progress,
   Takeaway,
@@ -126,7 +127,10 @@ export function CollectionPage() {
             })}
           </Entries>
         )}
-        <SyncControls />
+        <LocalNotice>
+          <summary>Only in this browser · not synced</summary>
+          <p>{LOCAL_STORAGE_NOTICE}</p>
+        </LocalNotice>
       </LibraryMain>
     </Page>
   );

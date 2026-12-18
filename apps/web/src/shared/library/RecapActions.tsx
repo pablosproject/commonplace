@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { buildShortLinkUrl } from "@commonplace/video-util";
 import { ManageMenu } from "../sharing/ManageMenu";
@@ -14,10 +14,7 @@ import {
   Wrapper,
 } from "./Library.styles";
 import { LOCAL_STORAGE_NOTICE, sameRecap, type WebRecap } from "./storage";
-import { syncMessages, type SyncStatus } from "./sync";
-import { RestoringLibraryContext, useLibrary } from "./useLibrary";
-
-type Notice = { text: string; sync?: SyncStatus };
+import { useLibrary } from "./useLibrary";
 
 export function RecapActions({
   webRecap,
@@ -28,7 +25,6 @@ export function RecapActions({
 }) {
   const { recap, management } = webRecap;
   const { entries, error: readError, actions } = useLibrary();
-  const restoring = useContext(RestoringLibraryContext);
   const { open, setOpen, wrapperRef, triggerRef } = usePopover();
   const dialogId = useId();
   const navigate = useNavigate();
@@ -36,7 +32,7 @@ export function RecapActions({
     null,
   );
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState("");
   const entry = entries.find((item) => item.recap.video.id === recap.video.id);
   const savedManagement = entry?.management;
   const hasManagement = Boolean(
@@ -57,35 +53,33 @@ export function RecapActions({
     : undefined;
 
   useEffect(() => {
-    if (!notice || notice.sync === "syncing") {
+    if (!notice) {
       return;
     }
 
-    const timeout = window.setTimeout(() => setNotice(null), 5000);
+    const timeout = window.setTimeout(() => setNotice(""), 5000);
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  async function save(replace = false) {
+  function save(replace = false) {
     setError("");
     try {
       const result = actions.save(
         { recap, ...(management ? { management } : {}) },
         replace,
       );
-      if (result.status === "replacement-required") {
+      if (result === "replacement-required") {
         setConfirmation("replace");
-        return;
+      } else {
+        setConfirmation(null);
+        setOpen(false);
+        triggerRef.current?.focus();
+        setNotice(
+          management
+            ? "Recap and administrator access saved in this browser."
+            : "Recap saved in this browser.",
+        );
       }
-
-      setConfirmation(null);
-      setOpen(false);
-      triggerRef.current?.focus();
-      await announce(
-        management
-          ? "Recap and administrator access saved in this browser."
-          : "Recap saved in this browser.",
-        result.sync,
-      );
     } catch {
       setError(
         "Could not save. Browser storage may be full or unavailable. Your previous saved data has not been changed.",
@@ -93,38 +87,23 @@ export function RecapActions({
     }
   }
 
-  async function remove() {
+  function remove() {
     setError("");
     try {
-      const syncing = actions.remove(recap.video.id);
+      actions.remove(recap.video.id);
       setConfirmation(null);
       setOpen(false);
       triggerRef.current?.focus();
       if (local) {
         navigate("/saved");
       } else {
-        await announce(
+        setNotice(
           "Removed from this browser. Links have not been invalidated.",
-          syncing,
         );
       }
     } catch {
       setError("Could not remove this recap. Browser storage is unavailable.");
     }
-  }
-
-  async function announce(
-    text: string,
-    syncing: Promise<SyncStatus | undefined> | undefined,
-  ) {
-    const announced: Notice = { text, sync: syncing ? "syncing" : undefined };
-    setNotice(announced);
-    if (!syncing) {
-      return;
-    }
-
-    const sync = await syncing;
-    setNotice((current) => (current === announced ? { text, sync } : current));
   }
 
   async function share() {
@@ -135,9 +114,7 @@ export function RecapActions({
     setError("");
     try {
       await navigator.clipboard.writeText(shareUrl);
-      setNotice({
-        text: "Reader link copied. Administrator access is not included.",
-      });
+      setNotice("Reader link copied. Administrator access is not included.");
     } catch {
       setError(
         "Could not copy. Clipboard access may be blocked. Use the reader link below.",
@@ -201,7 +178,7 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-primary="true"
-                  disabled={Boolean(readError) || restoring}
+                  disabled={Boolean(readError)}
                   onClick={() => save()}
                 >
                   {entry &&
@@ -213,7 +190,6 @@ export function RecapActions({
                 </Button>
               </>
             ) : null}
-            {restoring ? <Hint>Loading synced recaps…</Hint> : null}
             {confirmation === "replace" ? (
               <div role="group" aria-label="Replace saved recap">
                 <p>
@@ -256,7 +232,6 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-danger="true"
-                  disabled={restoring}
                   onClick={() =>
                     entry.management ? setConfirmation("remove") : remove()
                   }
@@ -291,11 +266,7 @@ export function RecapActions({
             ) : null}
           </Popover>
         ) : null}
-        {notice ? (
-          <Toast role="status">
-            {notice.text} {notice.sync ? syncMessages[notice.sync] : null}
-          </Toast>
-        ) : null}
+        {notice ? <Toast role="status">{notice}</Toast> : null}
       </Wrapper>
     </>
   );

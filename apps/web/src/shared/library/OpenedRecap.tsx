@@ -8,7 +8,7 @@ import { useSavedRecap } from "./useSavedRecap";
 
 export function OpenedRecap({ webRecap }: { webRecap: WebRecap }) {
   const videoId = webRecap.recap.video.id;
-  const { savedRecap, actions, onSyncProgress } = useSavedRecap(videoId);
+  const { savedRecap, actions } = useSavedRecap(videoId);
   const [showLinkRecap, setShowLinkRecap] = useState(false);
   const different = Boolean(
     savedRecap && !sameRecap(savedRecap.recap, webRecap.recap),
@@ -30,7 +30,6 @@ export function OpenedRecap({ webRecap }: { webRecap: WebRecap }) {
       recap={recap}
       savedRecap={savedRecap}
       onPlaybackTime={savePosition}
-      onSyncProgress={onSyncProgress}
       nav={<LogoLink compactOnMobile />}
       callToAction={<MakeRecapLink />}
       actions={

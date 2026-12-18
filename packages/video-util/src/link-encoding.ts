@@ -1,4 +1,4 @@
-export const MAX_DECOMPRESSED_BYTES = 1000 * 1000; // 1 MB
+const MAX_DECOMPRESSED_BYTES = 1000 * 1000; // 1 MB
 
 export class PayloadTooLargeError extends Error {
   constructor() {

@@ -9,7 +9,7 @@ import {
   PlayerSlot,
   ResizeHandle,
 } from "./RecapPlayer.styles";
-import type { ReportPlayback, SeekRequest } from "./types";
+import type { SeekRequest } from "./types";
 import { useFloatingPlayer } from "./useFloatingPlayer";
 import { useYouTubePlayer } from "./useYouTubePlayer";
 
@@ -19,7 +19,6 @@ type RecapPlayerProps = {
   isFloating: boolean;
   onFloatingChange: (isFloating: boolean) => void;
   onPlaybackTime: (seconds: number) => void;
-  onSyncProgress?: ReportPlayback;
   seekRequest: SeekRequest;
   startAtSeconds?: number;
   title: string;
@@ -32,7 +31,6 @@ export function RecapPlayer({
   isFloating,
   onFloatingChange,
   onPlaybackTime,
-  onSyncProgress,
   seekRequest,
   startAtSeconds = 0,
   title,
@@ -47,7 +45,6 @@ export function RecapPlayer({
   useYouTubePlayer({
     elementId: playerElementId,
     onPlaybackTime,
-    onSyncProgress,
     seekRequest,
     startAtSeconds,
     videoId: youtubeVideoId,

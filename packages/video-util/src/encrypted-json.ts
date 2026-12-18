@@ -21,7 +21,6 @@ export function generateEncryptionKey() {
 export async function encryptJson(
   value: unknown,
   key: string,
-  context?: string,
   maxBytes?: number,
 ) {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -30,7 +29,7 @@ export async function encryptJson(
     deflateJson(value, maxBytes),
   ]);
   const ciphertext = await crypto.subtle.encrypt(
-    algorithm(iv, context),
+    { name: "AES-GCM", iv },
     cryptoKey,
     compressed,
   );
@@ -44,24 +43,15 @@ export async function encryptJson(
 export async function decryptJson(
   data: string,
   key: string,
-  context?: string,
   maxBytes?: number,
 ) {
   const bytes = fromBase64Url(data);
   const plaintext = await crypto.subtle.decrypt(
-    algorithm(bytes.subarray(0, IV_BYTES), context),
+    { name: "AES-GCM", iv: bytes.subarray(0, IV_BYTES) },
     await importKey(key, "decrypt"),
     bytes.subarray(IV_BYTES),
   );
   return inflateJson(new Uint8Array(plaintext), maxBytes);
-}
-
-function algorithm(iv: Uint8Array<ArrayBuffer>, context?: string) {
-  return {
-    name: "AES-GCM",
-    iv,
-    ...(context ? { additionalData: new TextEncoder().encode(context) } : {}),
-  };
 }
 
 async function importKey(key: string, usage: "encrypt" | "decrypt") {

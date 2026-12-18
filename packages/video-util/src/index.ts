@@ -1,27 +1,14 @@
 export { decodePreviewHash, encodePreview } from "./preview-link.js";
 export { PayloadTooLargeError, toBase64Url } from "./link-encoding.js";
+export { decryptJson, encryptJson } from "./encrypted-json.js";
 export {
-  decryptSyncLibrary,
-  decryptSyncProgress,
-  encryptSyncLibrary,
-  encryptSyncProgress,
-  LIBRARY_SYNC_MAX_BODY_BYTES,
-  LIBRARY_SYNC_PATH,
-  LIBRARY_SYNC_RESOURCE,
-  PLAYBACK_SESSION_HISTORY,
-  PROGRESS_SYNC_PATH,
-  PROGRESS_SYNC_RESOURCE,
-  SYNC_GROUP_ABSENT,
-  SYNC_GROUP_HEADER,
-  SYNC_RETENTION_MS,
-  playbackPositionSchema,
-  type SyncLibrary,
-  type SyncProgress,
-  syncEntrySchema,
-  syncEnvelopeSchema,
-  syncRevisionSchema,
+  SYNC_MAX_BODY_BYTES,
+  SYNC_PARTS,
+  SYNC_PATH,
+  SYNC_RESOURCE,
+  syncRecordSchema,
   syncSecretSchema,
-  tombstonesSchema,
+  type SyncPart,
 } from "./library-sync.js";
 export {
   parseRecap,

@@ -9,12 +9,7 @@ import { MessagePage } from "../../shared/ui/MessagePage";
 
 export function SavedRecapPage() {
   const { videoId } = useParams();
-  const {
-    savedRecap: entry,
-    error,
-    actions,
-    onSyncProgress,
-  } = useSavedRecap(videoId);
+  const { savedRecap: entry, error, actions } = useSavedRecap(videoId);
   const savePosition = useCallback(
     (seconds: number) => {
       if (videoId) {
@@ -49,7 +44,6 @@ export function SavedRecapPage() {
       recap={entry.recap}
       savedRecap={entry}
       onPlaybackTime={savePosition}
-      onSyncProgress={onSyncProgress}
       actions={<RecapActions webRecap={entry} local />}
       callToAction={<MakeRecapLink />}
     />
