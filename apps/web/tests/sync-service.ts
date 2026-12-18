@@ -102,7 +102,10 @@ function stubLocks() {
     value: {
       request(_name: string, operation: () => Promise<unknown>) {
         const result = tail.then(operation);
-        tail = result.catch(() => {});
+        // Like real Web Locks, grant the next request in a later task.
+        tail = result
+          .catch(() => {})
+          .then(() => new Promise((resolve) => setTimeout(resolve)));
         return result;
       },
     },

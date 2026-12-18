@@ -1,0 +1,327 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { decryptJson } from "@commonplace/video-util";
+import { LibraryStorage } from "../src/shared/library/storage";
+import { LibrarySync } from "../src/shared/library/sync";
+import { librarySync } from "../src/shared/library/useLibrary";
+import { recap } from "./library-fixtures";
+import { openLibraryPage as open } from "./render-library-page";
+import { syncService } from "./sync-service";
+
+vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
+
+const videoId = recap.video.id;
+const UNSTARTED = -1;
+const ENDED = 0;
+const PLAYING = 1;
+const PAUSED = 2;
+const CUED = 5;
+
+let player: SimulatedPlayer;
+let service: ReturnType<typeof syncService>;
+let pairing: string;
+let otherStorage: [string, string][] | undefined;
+
+class SimulatedPlayer {
+  time = 0;
+  start: number;
+  playVideo = vi.fn();
+  seekTo = vi.fn();
+  destroy = vi.fn();
+  cueVideoById = vi.fn(({ startSeconds }: { startSeconds: number }) => {
+    this.start = startSeconds;
+    this.time = 0;
+    this.emit(UNSTARTED);
+    this.emit(CUED);
+  });
+
+  constructor(
+    _elementId: string,
+    private options: {
+      playerVars: Record<string, string | number>;
+      events: {
+        onReady: () => void;
+        onStateChange: (event: { data: number }) => void;
+      };
+    },
+  ) {
+    this.start = Number(options.playerVars.start ?? 0);
+    player = this;
+  }
+
+  ready() {
+    act(() => this.options.events.onReady());
+  }
+
+  play(time: number) {
+    this.time = time;
+    this.emit(PLAYING);
+  }
+
+  pause(time: number) {
+    this.time = time;
+    this.emit(PAUSED);
+  }
+
+  emit(data: number) {
+    act(() => this.options.events.onStateChange({ data }));
+  }
+
+  getCurrentTime() {
+    return this.time;
+  }
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  otherStorage = undefined;
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  window.YT = { Player: SimulatedPlayer };
+  service = syncService();
+  window.dispatchEvent(new StorageEvent("storage"));
+  new LibraryStorage(localStorage).save({ recap });
+  expect(await librarySync.connect()).toBe("connected");
+  pairing = JSON.parse(
+    localStorage.getItem("commonplace.library-sync.v1")!,
+  ).pairing;
+});
+
+afterEach(async () => {
+  cleanup();
+  service.goOffline();
+  await librarySync.refresh();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  delete window.YT;
+});
+
+test("a minute reached on one device is where an unstarted player on another starts", async () => {
+  await openPlayer();
+  player.play(10);
+  player.pause(40);
+  await expectOnlinePosition(40);
+  cleanup();
+
+  await openPlayer();
+  expect(player.start).toBe(40);
+  const sent = progressUploads();
+  await advance(31_000);
+  player.emit(CUED);
+  expect(progressUploads()).toBe(sent);
+  expect(localPosition()).toBe(40);
+});
+
+test.each([
+  ["never played", () => {}],
+  [
+    "paused",
+    () => {
+      player.play(10);
+      player.pause(40);
+    },
+  ],
+  [
+    "ended",
+    () => {
+      player.play(10);
+      player.time = 600;
+      player.emit(ENDED);
+    },
+  ],
+])(
+  "returning to a %s player cues the other device's minute without playing",
+  async (_state, use) => {
+    await openPlayer();
+    use();
+    await settle();
+    await onOtherDevice((sync) => sync.reportPosition(videoId, 90));
+    const sent = progressUploads();
+
+    await returnToTab();
+
+    expect(player.cueVideoById).toHaveBeenCalledExactlyOnceWith({
+      videoId,
+      startSeconds: 90,
+    });
+    expect(player.playVideo).not.toHaveBeenCalled();
+    expect(player.seekTo).not.toHaveBeenCalled();
+    await advance(31_000);
+    expect(progressUploads()).toBe(sent);
+    expect(localPosition()).toBe(90);
+    await expectOnlinePosition(90);
+  },
+);
+
+test("a paused player keeps its position when no other device moved it", async () => {
+  await openPlayer();
+  player.play(10);
+  player.pause(40.7);
+
+  await returnToTab();
+
+  expect(player.cueVideoById).not.toHaveBeenCalled();
+});
+
+test("pausing during a refresh does not send the player back a few seconds", async () => {
+  await openPlayer();
+  player.play(40);
+  const release = service.hold();
+  fireEvent(document, new Event("visibilitychange"));
+
+  player.pause(43);
+  release();
+  await settle();
+
+  expect(player.cueVideoById).not.toHaveBeenCalled();
+  await expectOnlinePosition(43);
+});
+
+test("a minute downloaded before the player is ready is cued once it is", async () => {
+  open(`/saved/${videoId}`);
+  await settle();
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 90));
+  await returnToTab();
+
+  player.ready();
+
+  expect(player.start).toBe(90);
+  expect(player.playVideo).not.toHaveBeenCalled();
+});
+
+test("a playing video is never moved, and reports every 30 seconds when the minute changed", async () => {
+  await openPlayer();
+  player.play(10);
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 90));
+  await returnToTab();
+  expect(player.cueVideoById).not.toHaveBeenCalled();
+  expect(player.seekTo).not.toHaveBeenCalled();
+
+  player.time = 45;
+  await advance(31_000);
+  await expectOnlinePosition(45);
+
+  const sent = progressUploads();
+  player.time = 45.6;
+  await advance(31_000);
+  expect(progressUploads()).toBe(sent);
+  player.time = 76;
+  await advance(500);
+  await expectOnlinePosition(76);
+});
+
+test("a timepoint click keeps a refresh from cancelling the playback it starts", async () => {
+  await openPlayer();
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 90));
+  fireEvent.click(
+    screen.getAllByRole("link", { name: "0:01ExampleA useful point" })[0],
+  );
+
+  await returnToTab();
+
+  expect(player.seekTo).toHaveBeenCalledWith(1, true);
+  expect(player.cueVideoById).not.toHaveBeenCalled();
+});
+
+test("a video removed elsewhere keeps playing and is not recreated", async () => {
+  await openPlayer();
+  player.play(10);
+  await onOtherDevice((sync) => sync.remove(videoId));
+
+  await returnToTab();
+  expect(screen.getByRole("button", { name: "Save recap" })).toBeTruthy();
+  expect(player.destroy).not.toHaveBeenCalled();
+  expect(player.cueVideoById).not.toHaveBeenCalled();
+
+  player.pause(50);
+  await advance(31_000);
+  expect(new LibraryStorage(localStorage).read()).toEqual([]);
+  expect((await online("library")).entries).toEqual([]);
+});
+
+test("a player opened before the video was removed cannot write it back", async () => {
+  await openPlayer();
+  player.play(10);
+  await onOtherDevice((sync) => sync.remove(videoId));
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 20));
+
+  player.pause(50);
+  await settle();
+
+  expect(new LibraryStorage(localStorage).read()).toEqual([]);
+  expect((await online("library")).entries).toEqual([]);
+  expect(player.destroy).not.toHaveBeenCalled();
+});
+
+async function openPlayer() {
+  open(`/saved/${videoId}`);
+  await settle();
+  player.ready();
+}
+
+async function settle() {
+  await act(() => librarySync.refresh());
+  await act(() => navigator.locks.request("settle", async () => {}));
+}
+
+async function returnToTab() {
+  fireEvent(document, new Event("visibilitychange"));
+  await settle();
+}
+
+async function advance(milliseconds: number) {
+  await act(() => vi.advanceTimersByTimeAsync(milliseconds));
+  await settle();
+}
+
+async function onOtherDevice(action: (sync: LibrarySync) => Promise<unknown>) {
+  const here = Object.entries({ ...localStorage });
+  restore(otherStorage ?? []);
+  const library = new LibraryStorage(localStorage);
+  const sync = new LibrarySync(library);
+  if (otherStorage) {
+    await sync.refresh();
+  } else {
+    expect(await sync.connect(pairing)).toBe("connected");
+  }
+
+  await action(sync);
+  library.dispose();
+  otherStorage = Object.entries({ ...localStorage });
+  restore(here);
+}
+
+function restore(items: [string, string][]) {
+  localStorage.clear();
+  for (const [key, value] of items) {
+    localStorage.setItem(key, value);
+  }
+}
+
+function localPosition() {
+  return new LibraryStorage(localStorage).read()[0].positionSeconds;
+}
+
+function progressUploads() {
+  return service.requests.filter((request) => request === "PUT progress")
+    .length;
+}
+
+async function online(part: "library" | "progress") {
+  const [, key] = pairing.split(".");
+  return (await decryptJson(
+    service.object(part)!.data,
+    key,
+    8 * 1024 * 1024,
+  )) as { entries: unknown[]; positions: Record<string, number> };
+}
+
+async function expectOnlinePosition(seconds: number) {
+  await settle();
+  expect((await online("progress")).positions[videoId]).toBe(seconds);
+}

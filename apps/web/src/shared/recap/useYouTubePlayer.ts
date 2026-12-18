@@ -1,9 +1,17 @@
 import { useEffect, useRef } from "react";
-import type { SeekRequest } from "./types";
+import type { PlaybackSync, SeekRequest } from "./types";
 
 const ACTIVE_SYNC_INTERVAL_MS = 500;
+const PROGRESS_INTERVAL_MS = 30_000;
+const UNSTARTED = -1;
+const ENDED = 0;
+const PLAYING = 1;
+const PAUSED = 2;
+const CUED = 5;
+const IDLE_STATES = [UNSTARTED, ENDED, PAUSED, CUED];
 
 type YouTubePlayer = {
+  cueVideoById?: (video: { videoId: string; startSeconds: number }) => void;
   destroy?: () => void;
   getCurrentTime?: () => number;
   playVideo?: () => void;
@@ -15,13 +23,14 @@ type YouTubePlayerOptions = {
   playerVars: Record<string, string | number>;
   events: {
     onReady: () => void;
-    onStateChange: () => void;
+    onStateChange: (event: { data: number }) => void;
   };
 };
 
 type UseYouTubePlayerOptions = {
   elementId: string;
   onPlaybackTime: (seconds: number) => void;
+  playbackSync?: PlaybackSync;
   seekRequest: SeekRequest;
   startAtSeconds: number;
   videoId: string;
@@ -44,16 +53,100 @@ let youtubeApiPromise: Promise<void> | null = null;
 export function useYouTubePlayer({
   elementId,
   onPlaybackTime,
+  playbackSync,
   seekRequest,
   startAtSeconds,
   videoId,
 }: UseYouTubePlayerOptions) {
   const playerRef = useRef<YouTubePlayer | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const playRequestedRef = useRef(false);
+  const playbackSyncRef = useRef(playbackSync);
+  const followSyncedPositionRef = useRef<() => void>();
+
+  useEffect(() => {
+    playbackSyncRef.current = playbackSync;
+  });
 
   useEffect(() => {
     let cancelled = false;
     let syncTimer: number | null = null;
+    let playerState = UNSTARTED;
+    let hasPlayed = false;
+    let loadedSecond = Math.floor(startAtSeconds);
+    let publishedSeconds: number | undefined;
+    let reportedSecond = loadedSecond;
+    let reportedAt: number | undefined;
+
+    function currentTime() {
+      const seconds = playerRef.current?.getCurrentTime?.();
+
+      return typeof seconds === "number" && !Number.isNaN(seconds)
+        ? seconds
+        : undefined;
+    }
+
+    // With sync, an unplayed or motionless player must not overwrite a minute received from another device.
+    function publishTime() {
+      const seconds = currentTime();
+      if (seconds === undefined) {
+        return;
+      }
+
+      if (
+        playbackSyncRef.current &&
+        (!hasPlayed || seconds === publishedSeconds)
+      ) {
+        return;
+      }
+
+      publishedSeconds = seconds;
+      onPlaybackTime(seconds);
+    }
+
+    function reportPosition() {
+      const sync = playbackSyncRef.current;
+      const seconds = currentTime();
+      if (
+        !sync ||
+        !hasPlayed ||
+        seconds === undefined ||
+        Math.floor(seconds) === reportedSecond
+      ) {
+        return;
+      }
+
+      reportedSecond = Math.floor(seconds);
+      reportedAt = performance.now();
+      sync.report(seconds);
+    }
+
+    function followSyncedPosition() {
+      const player = playerRef.current;
+      const position = playbackSyncRef.current?.positionSeconds;
+      if (
+        position === undefined ||
+        !player?.cueVideoById ||
+        playRequestedRef.current ||
+        !IDLE_STATES.includes(playerState)
+      ) {
+        return;
+      }
+
+      const second = Math.floor(position);
+      const ownSeconds = hasPlayed ? currentTime() : loadedSecond;
+      if (ownSeconds !== undefined && Math.floor(ownSeconds) === second) {
+        return;
+      }
+
+      player.cueVideoById({ videoId, startSeconds: second });
+      playerState = CUED;
+      hasPlayed = false;
+      loadedSecond = second;
+      reportedSecond = second;
+      reportedAt = undefined;
+      onPlaybackTime(second);
+    }
 
     loadYouTubeApi().then(() => {
       if (cancelled || !window.YT) {
@@ -71,13 +164,13 @@ export function useYouTubePlayer({
         events: {
           onReady: () => {
             syncTimer = window.setInterval(() => {
-              const currentTime = playerRef.current?.getCurrentTime?.();
+              publishTime();
 
               if (
-                typeof currentTime === "number" &&
-                !Number.isNaN(currentTime)
+                reportedAt !== undefined &&
+                performance.now() - reportedAt >= PROGRESS_INTERVAL_MS
               ) {
-                onPlaybackTime(currentTime);
+                reportPosition();
               }
             }, ACTIVE_SYNC_INTERVAL_MS);
 
@@ -89,12 +182,25 @@ export function useYouTubePlayer({
             ) {
               pendingSeekRef.current = null;
             }
-          },
-          onStateChange: () => {
-            const currentTime = playerRef.current?.getCurrentTime?.();
 
-            if (typeof currentTime === "number" && !Number.isNaN(currentTime)) {
-              onPlaybackTime(currentTime);
+            followSyncedPositionRef.current = followSyncedPosition;
+            followSyncedPosition();
+          },
+          onStateChange: ({ data }) => {
+            playerState = data;
+            if (data === PLAYING) {
+              hasPlayed = true;
+              reportedAt ??= performance.now();
+            }
+
+            if (data === PLAYING || data === PAUSED || data === ENDED) {
+              playRequestedRef.current = false;
+            }
+
+            publishTime();
+
+            if (data === PAUSED || data === ENDED) {
+              reportPosition();
             }
           },
         },
@@ -110,6 +216,7 @@ export function useYouTubePlayer({
 
       playerRef.current?.destroy?.();
       playerRef.current = null;
+      followSyncedPositionRef.current = undefined;
     };
   }, [elementId, onPlaybackTime, startAtSeconds, videoId]);
 
@@ -118,10 +225,18 @@ export function useYouTubePlayer({
       return;
     }
 
+    playRequestedRef.current = true;
     if (!seekPlayer(playerRef.current, seekRequest.seconds)) {
       pendingSeekRef.current = seekRequest.seconds;
     }
   }, [seekRequest]);
+
+  const refreshing = playbackSync?.refreshing;
+  useEffect(() => {
+    if (!refreshing) {
+      followSyncedPositionRef.current?.();
+    }
+  }, [refreshing]);
 }
 
 function loadYouTubeApi() {

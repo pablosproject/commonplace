@@ -116,6 +116,13 @@ export class LibrarySync {
       return;
     }
 
+    // Stored before queueing, so a refresh in progress does not move the player back to an older minute.
+    try {
+      this.library.setPositions({ [videoId]: positionSeconds });
+    } catch (error) {
+      logFailure("position not stored", error);
+    }
+
     await navigator.locks.request(LOCK_NAME, async () => {
       const pairing = this.readState()?.pairing;
       if (!pairing) {
