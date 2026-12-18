@@ -228,6 +228,28 @@ test("a timepoint click keeps a refresh from cancelling the playback it starts",
   expect(player.cueVideoById).not.toHaveBeenCalled();
 });
 
+test("a timepoint click while the synced minute is still loading plays once it has loaded", async () => {
+  await openPlayer();
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 90));
+  player.cueVideoById.mockImplementation(() => {});
+  await returnToTab();
+  expect(player.cueVideoById).toHaveBeenCalledOnce();
+
+  fireEvent.click(
+    screen.getAllByRole("link", { name: "0:01ExampleA useful point" })[0],
+  );
+  player.seekTo.mockClear();
+  player.playVideo.mockClear();
+  player.emit(CUED);
+
+  expect(player.seekTo).toHaveBeenCalledExactlyOnceWith(1, true);
+  expect(player.playVideo).toHaveBeenCalledOnce();
+
+  player.play(1);
+  player.emit(CUED);
+  expect(player.seekTo).toHaveBeenCalledOnce();
+});
+
 test("a video removed elsewhere keeps playing and is not recreated", async () => {
   await openPlayer();
   player.play(10);

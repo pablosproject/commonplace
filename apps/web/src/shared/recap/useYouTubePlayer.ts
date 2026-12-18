@@ -60,7 +60,7 @@ export function useYouTubePlayer({
 }: UseYouTubePlayerOptions) {
   const playerRef = useRef<YouTubePlayer | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
-  const playRequestedRef = useRef(false);
+  const requestedSeekRef = useRef<number | null>(null);
   const playbackSyncRef = useRef(playbackSync);
   const followSyncedPositionRef = useRef<() => void>();
 
@@ -126,7 +126,7 @@ export function useYouTubePlayer({
       if (
         position === undefined ||
         !player?.cueVideoById ||
-        playRequestedRef.current ||
+        requestedSeekRef.current !== null ||
         !IDLE_STATES.includes(playerState)
       ) {
         return;
@@ -192,7 +192,15 @@ export function useYouTubePlayer({
             }
 
             if (data === PLAYING || data === PAUSED || data === ENDED) {
-              playRequestedRef.current = false;
+              requestedSeekRef.current = null;
+            }
+
+            if (
+              data === CUED &&
+              playbackSyncRef.current &&
+              requestedSeekRef.current !== null
+            ) {
+              seekPlayer(playerRef.current, requestedSeekRef.current);
             }
 
             publishTime();
@@ -223,7 +231,7 @@ export function useYouTubePlayer({
       return;
     }
 
-    playRequestedRef.current = true;
+    requestedSeekRef.current = seekRequest.seconds;
     if (!seekPlayer(playerRef.current, seekRequest.seconds)) {
       pendingSeekRef.current = seekRequest.seconds;
     }
