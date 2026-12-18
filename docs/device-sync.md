@@ -103,7 +103,7 @@ All network work of one browser runs inside one [Web Lock](https://developer.moz
 
 ## When sync fails
 
-If the service cannot be reached, the action still applies on this device and the app says it was not synced. There is **no queue**: the change goes out with the next accepted upload from this device. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
+If the service cannot be reached, the action still applies on this device and the app says it was not synced, unless the user has already left the page. There is **no queue**: the change goes out with the next accepted upload from this device. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
 
 Also accepted:
 

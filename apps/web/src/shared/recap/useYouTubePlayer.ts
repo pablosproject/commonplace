@@ -99,7 +99,11 @@ export function useYouTubePlayer({
       checkedAt = now;
       checkedSeconds = seconds;
 
-      if (hasPlayed && elapsed > SUSPENSION_GAP_MS && played < elapsed / 2) {
+      if (elapsed > SUSPENSION_GAP_MS && played < elapsed / 2) {
+        if (IDLE_STATES.includes(playerState)) {
+          return;
+        }
+
         hasPlayed = false;
         reportedAt = undefined;
         wokeAtSeconds = seconds;

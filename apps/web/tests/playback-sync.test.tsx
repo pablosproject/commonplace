@@ -22,6 +22,7 @@ let player: SimulatedPlayer;
 let service: ReturnType<typeof syncService>;
 let pairing: string;
 let otherStorage: [string, string][] | undefined;
+let suspendedFor: number;
 
 class SimulatedPlayer {
   time = 0;
@@ -76,6 +77,9 @@ class SimulatedPlayer {
 beforeEach(async () => {
   localStorage.clear();
   otherStorage = undefined;
+  suspendedFor = 0;
+  const now = Date.now;
+  vi.spyOn(Date, "now").mockImplementation(() => now() + suspendedFor);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -311,6 +315,34 @@ test("a video that goes on after a suspension is reported again", async () => {
   await expectOnlinePosition(163);
 });
 
+test("a paused player moved by hand after a suspension is still reported", async () => {
+  await playUntilReportIsDue();
+  player.pause(127);
+  await expectOnlinePosition(127);
+
+  suspend(45_000);
+  await returnToTab();
+  await advance(500);
+  player.time = 300;
+  await advance(31_000);
+
+  await expectOnlinePosition(300);
+});
+
+test("a second suspension right after waking still withholds the old minute", async () => {
+  await playUntilReportIsDue();
+  suspend(45_000);
+  player.time = 127;
+  await advance(500);
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 421));
+
+  suspend(45_000);
+  player.pause(133);
+  await returnToTab();
+
+  await expectOnlinePosition(421);
+});
+
 test("a hidden video that kept playing between slow timers is still reported", async () => {
   await playUntilReportIsDue();
   suspend(60_000);
@@ -366,8 +398,7 @@ async function playUntilReportIsDue() {
 }
 
 function suspend(milliseconds: number) {
-  const now = Date.now.bind(Date);
-  vi.spyOn(Date, "now").mockImplementation(() => now() + milliseconds);
+  suspendedFor += milliseconds;
 }
 
 async function settle() {
