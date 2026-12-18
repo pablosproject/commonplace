@@ -98,7 +98,12 @@ export class LibrarySync {
       const existing = this.library
         .read()
         .find((entry) => entry.recap.video.id === input.recap.video.id);
-      if (!replace && existing && sameRecap(existing.recap, input.recap)) {
+      if (
+        this.readState() &&
+        !replace &&
+        existing &&
+        sameRecap(existing.recap, input.recap)
+      ) {
         return added && !refreshed ? "saved" : "kept";
       }
 

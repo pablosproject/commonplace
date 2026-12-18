@@ -124,6 +124,9 @@ export function RecapActions({
       let unsent;
       if (connected) {
         ({ unsent } = await librarySync.remove(recap.video.id));
+        if (!wrapperRef.current) {
+          return;
+        }
       } else {
         actions.remove(recap.video.id);
       }

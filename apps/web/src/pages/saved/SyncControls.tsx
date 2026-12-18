@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import qrcode from "qrcode-generator";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, ErrorNotice } from "../../shared/library/Library.styles";
@@ -20,6 +20,7 @@ export function SyncControls() {
   const { pairing } = useLibrarySync();
   const location = useLocation();
   const navigate = useNavigate();
+  const controlsRef = useRef<HTMLDetailsElement>(null);
   const [connecting, setConnecting] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -56,6 +57,10 @@ export function SyncControls() {
     setMessage("");
     setConnecting(true);
     const result = await librarySync.connect(invitation);
+    if (!controlsRef.current) {
+      return;
+    }
+
     setConnecting(false);
     if (result !== "connected") {
       setError(CONNECT_ERRORS[result]);
@@ -91,7 +96,7 @@ export function SyncControls() {
   }
 
   return (
-    <LocalNotice open>
+    <LocalNotice open ref={controlsRef}>
       <summary>Connect devices</summary>
       <p>
         Recaps stay local until you connect. Connecting merges saved recaps and

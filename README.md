@@ -79,7 +79,7 @@ Or copy the skill files manually. See the [skill README](plugin/skills/commonpla
 
 3. **Save a copy in your browser.** Open the **+** menu in any recap page's header and choose **Save in this browser** to keep its complete contents in your local library. The homepage's **View your recaps** link opens your dedicated collection, sorted alphabetically by video title, even after a source link expires. Saving a manage link also preserves its management access. There is no account or backup; clearing site data removes saved recaps and credentials.
 
-4. **Sync your library across devices (optional).** From your collection, connect this browser and open the pairing link or QR code on your other browsers. Saved recaps, their management access and playback positions then sync between them, encrypted so the server can't read them. Anyone with the pairing link can do the same, so keep it private. The online copy expires after 30 days without changes, and sync is not a backup. See [device sync](docs/device-sync.md).
+4. **Sync your library across devices (optional, in builds that [enable it](docs/device-sync.md#enabling-sync)).** From your collection, connect this browser and open the pairing link or QR code on your other browsers. Saved recaps, their management access and playback positions then sync between them, encrypted so the server can't read them. Anyone with the pairing link can do the same, so keep it private. The online copy expires after 30 days without changes, and sync is not a backup. See [device sync](docs/device-sync.md).
 
 ## Development
 

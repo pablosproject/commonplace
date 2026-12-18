@@ -382,6 +382,52 @@ test("an offline removal says the recap may come back", async () => {
   expect(entries()).toEqual([]);
 });
 
+test.each(["removal", "pairing"])(
+  "a slow %s does not leave the recap opened in the meantime",
+  async (operation) => {
+    local().save({ recap: first });
+    local().save({ recap: second });
+    const pairing = await createGroup();
+    if (operation === "pairing") {
+      await useDevice("B");
+      local().save({ recap: first });
+    }
+
+    const release = service.hold();
+    if (operation === "removal") {
+      open(`/saved/${second.video.id}`);
+      await options();
+      await clickWhenEnabled("Remove from saved");
+      fireEvent.click(screen.getByRole("link", { name: "View your recaps" }));
+    } else {
+      open(`/saved#sync=${pairing}`);
+      await clickWhenEnabled("Connect this browser");
+    }
+
+    fireEvent.click(
+      screen.getAllByRole("link", { name: new RegExp(first.video.title) })[0],
+    );
+    release();
+    await waitFor(() =>
+      expect(localTitles()).toHaveLength(operation === "removal" ? 1 : 2),
+    );
+    await refresh();
+
+    expect(screen.getByText(first.abstract)).toBeTruthy();
+  },
+);
+
+test("a save that finds the browser unlinked stores management access as without sync", async () => {
+  local().save({ recap: first });
+  await createGroup();
+
+  const saving = librarySync.save({ recap: first, management });
+  librarySync.disconnect();
+
+  expect((await saving).result).toBe("saved");
+  expect(entries()[0].management).toEqual(management);
+});
+
 test("an oversized library stays on this device and leaves the online copy intact", async () => {
   local().save({ recap: first });
   const pairing = await createGroup();
