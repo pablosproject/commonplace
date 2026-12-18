@@ -1,13 +1,15 @@
 import { styled } from "@linaria/react";
 import { Link } from "react-router-dom";
 import { ErrorNotice } from "../../shared/library/Library.styles";
-import { useLibrary } from "../../shared/library/useLibrary";
+import { librarySyncEnabled } from "../../shared/library/sync";
+import { useLibrary, useLibrarySync } from "../../shared/library/useLibrary";
 import { LogoLink, LogoMark, PRODUCT_NAME } from "../../shared/brand/Logo";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
 import { TopBar } from "../../shared/ui/TopBar";
 
 export function LandingPage() {
   const { entries, error } = useLibrary();
+  const connected = Boolean(useLibrarySync().pairing);
   return (
     <Page>
       <TopBar>
@@ -15,7 +17,7 @@ export function LandingPage() {
         <Spacer />
         <ThemeSelect />
       </TopBar>
-      {entries.length || error ? (
+      {entries.length || error || librarySyncEnabled ? (
         <ReturnStrip aria-label="Saved recaps">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 4h6a3 3 0 0 1 2 1 3 3 0 0 1 2-1h6v16h-6a3 3 0 0 0-2 1 3 3 0 0 0-2-1H4zM12 5v16" />
@@ -25,17 +27,32 @@ export function LandingPage() {
               <ErrorNotice role="alert">{error}</ErrorNotice>
             ) : (
               <>
-                <strong>
-                  {entries.length} saved{" "}
-                  {entries.length === 1 ? "recap" : "recaps"}
-                </strong>
-                <small>In this browser</small>
+                {entries.length ? (
+                  <strong>
+                    {entries.length} saved{" "}
+                    {entries.length === 1 ? "recap" : "recaps"}
+                  </strong>
+                ) : null}
+                <small>
+                  {!librarySyncEnabled ? (
+                    "In this browser"
+                  ) : connected ? (
+                    "This browser is connected."
+                  ) : (
+                    <>
+                      Sync recaps and playback across your devices.{" "}
+                      <Link to="/saved#connect">Connect devices</Link>
+                    </>
+                  )}
+                </small>
               </>
             )}
           </div>
-          <Link to="/saved">
-            View your recaps <span aria-hidden="true">→</span>
-          </Link>
+          {entries.length || error || connected ? (
+            <Link to="/saved">
+              View your recaps <span aria-hidden="true">→</span>
+            </Link>
+          ) : null}
         </ReturnStrip>
       ) : null}
       <Hero>
@@ -101,9 +118,11 @@ const ReturnStrip = styled.aside`
     font-size: 12px;
   }
   a {
-    margin-left: auto;
     font-weight: 600;
     white-space: nowrap;
+  }
+  > a {
+    margin-left: auto;
   }
   p {
     margin: 0;
@@ -113,6 +132,9 @@ const ReturnStrip = styled.aside`
     margin-top: 16px;
     padding: 12px;
     gap: 8px;
+    div {
+      flex: 1 1 160px;
+    }
     a {
       font-size: 12px;
     }

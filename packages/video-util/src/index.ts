@@ -1,6 +1,10 @@
 export { decodePreviewHash, encodePreview } from "./preview-link.js";
 export { PayloadTooLargeError, toBase64Url } from "./link-encoding.js";
-export { decryptJson, encryptJson } from "./encrypted-json.js";
+export {
+  decryptJson,
+  encryptJson,
+  generateEncryptionKey,
+} from "./encrypted-json.js";
 export {
   SYNC_MAX_BODY_BYTES,
   SYNC_PARTS,

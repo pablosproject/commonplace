@@ -11,10 +11,6 @@ export function syncLog(event: string, facts: Record<string, unknown> = {}) {
   );
 }
 
-export function shortId(id: string) {
-  return id.replaceAll('"', "").slice(0, 8);
-}
-
 function enabled() {
   try {
     return window.localStorage.getItem(DEBUG_KEY) === "1";

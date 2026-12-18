@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { LibraryStorage } from "../src/shared/library/storage";
+import { LibrarySync } from "../src/shared/library/sync";
+import { recap } from "./library-fixtures";
+import { syncService } from "./sync-service";
+
+vi.hoisted(() => vi.stubEnv("VITE_LIBRARY_SYNC", "1"));
+
+beforeEach(() => {
+  localStorage.clear();
+  syncService();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function connectWithOneRecap() {
+  const library = new LibraryStorage(localStorage);
+  library.save({ recap });
+  await new LibrarySync(library).connect();
+  library.dispose();
+}
+
+test("logging is silent by default", async () => {
+  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+
+  await connectWithOneRecap();
+
+  expect(debug).not.toHaveBeenCalled();
+});
+
+test("when enabled, an upload logs its part and outcome without secrets", async () => {
+  localStorage.setItem("commonplace.debug.sync", "1");
+  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+
+  await connectWithOneRecap();
+
+  const upload = debug.mock.calls.find(([event]) => event === "[sync] upload");
+  expect(JSON.parse(upload?.[1])).toMatchObject({
+    part: "library",
+    version: 1,
+    status: 204,
+  });
+
+  const logged = JSON.stringify(debug.mock.calls);
+  const { pairing } = JSON.parse(
+    localStorage.getItem("commonplace.library-sync.v1")!,
+  );
+  for (const secret of [...pairing.split("."), recap.abstract]) {
+    expect(logged).not.toContain(secret);
+  }
+});
