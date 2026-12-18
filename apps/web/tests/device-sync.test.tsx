@@ -371,6 +371,35 @@ test("an oversized library stays on this device and leaves the online copy intac
   expect(localTitles()).toEqual([first.video.title, third.video.title]);
 });
 
+test.each(["creating", "joining"])(
+  "%s a group with a library over the limit says so and changes nothing",
+  async (how) => {
+    local().save({ recap: first });
+    const pairing = how === "joining" ? await createGroup() : undefined;
+    const online = service.object("library");
+    await useDevice("B");
+    local().save({
+      recap: {
+        ...second,
+        abstract: randomBytes(1_200_000).toString("base64"),
+      },
+    });
+    const before = localStorage.getItem(LIBRARY_KEY);
+
+    open(pairing ? `/saved#sync=${pairing}` : "/saved");
+    await clickWhenEnabled(
+      pairing ? "Connect this browser" : "Enable recap sync",
+    );
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This browser is not connected. Your recaps have not changed. The library is too large to sync.",
+    );
+    expect(localStorage.getItem(STATE_KEY)).toBeNull();
+    expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
+    expect(service.object("library")).toEqual(online);
+  },
+);
+
 test.each(["already local", "found by the refresh"])(
   "saving management access for a recap %s online does not add it",
   async (where) => {

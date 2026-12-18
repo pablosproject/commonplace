@@ -71,7 +71,7 @@ export class LibrarySync {
         return await this.pair(invitation);
       } catch (error) {
         logFailure("pairing failed", error);
-        return "failed";
+        return error instanceof PayloadTooLargeError ? "too-large" : "failed";
       }
     });
   }

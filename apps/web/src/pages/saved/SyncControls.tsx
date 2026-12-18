@@ -11,6 +11,8 @@ const PAIRING_FRAGMENT = "#sync=";
 const CONNECT_ERRORS = {
   "group-absent":
     "This browser is not connected. Open Commonplace on a device that is already connected, then try again.",
+  "too-large":
+    "This browser is not connected. Your recaps have not changed. The library is too large to sync.",
   failed: "Could not connect. Your recaps have not changed. Try again.",
 };
 
