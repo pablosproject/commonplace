@@ -97,6 +97,7 @@ All network work of one browser runs inside one [Web Lock](https://developer.moz
 ### Playback
 
 - The position is sent on pause and about every 30 seconds, if it changed. A failed send shows no warning: the next one carries the newer position.
+- After the page was suspended, for example on a locked phone, its old minute is not sent until the video has played on.
 - Sync never stops or moves a playing video. A player that is not playing moves to the synced position after a refresh, without starting.
 - A recap removed on another device stays on screen until the user leaves it. Its player does not bring it back.
 

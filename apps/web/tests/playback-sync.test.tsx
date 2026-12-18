@@ -97,6 +97,7 @@ afterEach(async () => {
   service.goOffline();
   await librarySync.refresh();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete window.YT;
 });
@@ -250,6 +251,75 @@ test("a timepoint click while the synced minute is still loading plays once it h
   expect(player.seekTo).toHaveBeenCalledOnce();
 });
 
+test.each([
+  ["the overdue report comes first", () => advance(500)],
+  [
+    "the pause arrives before the refresh",
+    async () => {
+      player.pause(127);
+      await returnToTab();
+    },
+  ],
+  [
+    "the pause arrives after the refresh",
+    async () => {
+      await returnToTab();
+      player.pause(127);
+    },
+  ],
+])(
+  "a player woken from a suspension does not bring back its old minute when %s",
+  async (_order, wake) => {
+    await playUntilReportIsDue();
+    await onOtherDevice((sync) => sync.reportPosition(videoId, 421));
+
+    suspend(45_000);
+    player.time = 127;
+    await wake();
+
+    await expectOnlinePosition(421);
+    expect(localPosition()).toBe(421);
+  },
+);
+
+test("a player paused by a suspension moves to the other device's minute", async () => {
+  await playUntilReportIsDue();
+  await onOtherDevice((sync) => sync.reportPosition(videoId, 421));
+
+  suspend(45_000);
+  await returnToTab();
+  player.pause(127);
+
+  expect(player.cueVideoById).toHaveBeenCalledExactlyOnceWith({
+    videoId,
+    startSeconds: 421,
+  });
+});
+
+test("a video that goes on after a suspension is reported again", async () => {
+  await playUntilReportIsDue();
+  suspend(45_000);
+  player.time = 127;
+  await advance(500);
+  await expectOnlinePosition(125);
+
+  player.time = 133;
+  await advance(500);
+  player.time = 163;
+  await advance(31_000);
+
+  await expectOnlinePosition(163);
+});
+
+test("a hidden video that kept playing between slow timers is still reported", async () => {
+  await playUntilReportIsDue();
+  suspend(60_000);
+
+  player.pause(185);
+
+  await expectOnlinePosition(185);
+});
+
 test("a video removed elsewhere keeps playing and is not recreated", async () => {
   await openPlayer();
   player.play(10);
@@ -284,6 +354,20 @@ async function openPlayer() {
   open(`/saved/${videoId}`);
   await settle();
   player.ready();
+}
+
+async function playUntilReportIsDue() {
+  await openPlayer();
+  player.play(10);
+  player.time = 125;
+  await advance(31_000);
+  await expectOnlinePosition(125);
+  await advance(29_500);
+}
+
+function suspend(milliseconds: number) {
+  const now = Date.now.bind(Date);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + milliseconds);
 }
 
 async function settle() {
