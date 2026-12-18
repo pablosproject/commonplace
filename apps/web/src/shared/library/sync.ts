@@ -186,33 +186,37 @@ export class LibrarySync {
       invitation ?? `${generateEncryptionKey()}.${generateEncryptionKey()}`;
     pairingSchema.parse(pairing);
 
+    let online: z.infer<typeof syncLibrarySchema>["entries"] | undefined =
+      invitation === undefined ? [] : undefined;
+    let libraryVersion = 0;
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      let online: z.infer<typeof syncLibrarySchema>["entries"] = [];
-      let onlineVersion = 0;
-      if (invitation !== undefined) {
+      if (!online) {
         const remote = await readPart("library", syncLibrarySchema, pairing, 0);
         if (remote.status !== "found") {
           return "group-absent";
         }
 
         online = remote.value.entries;
-        onlineVersion = remote.version;
+        libraryVersion = remote.version;
       }
 
+      const local = this.localEntries();
       const merged = [
         ...new Map(
-          [...this.localEntries(), ...online].map((entry) => [
-            entry.recap.video.id,
-            entry,
-          ]),
+          [...local, ...online].map((entry) => [entry.recap.video.id, entry]),
         ).values(),
       ];
-      const libraryVersion = onlineVersion + 1;
+      libraryVersion++;
       const accepted = await writePart("library", pairing, libraryVersion, {
         v: 1,
         entries: merged,
       });
       if (!accepted) {
+        online = undefined;
+        continue;
+      }
+
+      if (JSON.stringify(this.localEntries()) !== JSON.stringify(local)) {
         continue;
       }
 

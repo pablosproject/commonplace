@@ -211,6 +211,49 @@ test("if the merged library cannot be stored, the browser stays unconnected", as
   expect(localStorage.getItem(STATE_KEY)).toBeNull();
 });
 
+test.each(["creating", "joining"])(
+  "a recap saved while %s a group is kept and reaches the online copy",
+  async (how) => {
+    local().save({ recap: first });
+    const pairing = how === "joining" ? await createGroup() : undefined;
+    await useDevice("B");
+    local().save({ recap: second });
+    service.beforeNext("PUT library", () => local().save({ recap: third }));
+
+    expect(await librarySync.connect(pairing)).toBe("connected");
+
+    expect(localTitles()).toContain(third.video.title);
+    expect(await onlineTitles()).toContain(third.video.title);
+  },
+);
+
+test("a removal made while pairing is not undone by the pairing's own upload", async () => {
+  local().save({ recap: first });
+  local().save({ recap: second });
+  service.beforeNext("PUT library", () => local().remove(second.video.id));
+
+  await createGroup();
+
+  expect(localTitles()).toEqual([first.video.title]);
+  expect(await onlineTitles()).toEqual([first.video.title]);
+});
+
+test("pairing that never finds the library unchanged leaves the browser unconnected", async () => {
+  let saves = 0;
+  const saveAgain = () => {
+    local().save({
+      recap: withVideo(`video-${saves++}`.padEnd(11, "x"), "New"),
+    });
+    service.beforeNext("PUT library", saveAgain);
+  };
+  service.beforeNext("PUT library", saveAgain);
+
+  expect(await librarySync.connect()).toBe("failed");
+
+  expect(localStorage.getItem(STATE_KEY)).toBeNull();
+  expect(entries()).toHaveLength(saves);
+});
+
 test("saving and removing from a stale browser keep the other browser's changes", async () => {
   local().save({ recap: first });
   const pairing = await createGroup();
