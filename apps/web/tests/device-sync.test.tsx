@@ -330,6 +330,27 @@ test("an opened recap removed in another tab stays on screen in an unconnected b
   expect(screen.getByText(first.abstract)).toBeTruthy();
 });
 
+test("saving again a kept recap whose management access is from an earlier version does not store that access", async () => {
+  local().save({ recap: first, management });
+  local().save(
+    { recap: { ...first, abstract: "Newer" }, management: undefined },
+    true,
+  );
+  expect(entries()[0].managementMatchesRecap).toBe(false);
+  open(`/saved/${first.video.id}`);
+  await screen.findByText("Newer");
+
+  local().remove(first.video.id);
+  window.dispatchEvent(new StorageEvent("storage", { key: LIBRARY_KEY }));
+  await waitFor(() => expect(localTitles()).toEqual([]));
+  await options();
+  await clickWhenEnabled("Save in this browser");
+
+  await screen.findByText("Recap saved in this browser.");
+  expect(entries()[0].management).toBeUndefined();
+  expect(screen.queryByRole("button", { name: "Copy reader link" })).toBeNull();
+});
+
 test("pairing that is always rejected leaves the browser unconnected", async () => {
   const pairing = await createGroup();
   await useDevice("B");

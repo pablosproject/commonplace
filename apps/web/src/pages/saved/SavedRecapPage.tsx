@@ -56,6 +56,12 @@ export function SavedRecapPage() {
     );
   }
 
+  // A kept recap is no longer stored, so management access from an earlier version must not be saved with it.
+  const webRecap =
+    !savedRecap && !entry.managementMatchesRecap
+      ? { recap: entry.recap }
+      : entry;
+
   return (
     <RecapView
       key={videoId}
@@ -64,7 +70,7 @@ export function SavedRecapPage() {
       savedRecap={entry}
       onPlaybackTime={savePosition}
       playbackSync={playbackSync}
-      actions={<RecapActions webRecap={entry} local />}
+      actions={<RecapActions webRecap={webRecap} local />}
       callToAction={<MakeRecapLink />}
     />
   );
