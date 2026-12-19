@@ -94,7 +94,7 @@ The browser refreshes, applies the action locally, then uploads with version + 1
 - **Adding the same recap again changes nothing**, management access included: saving from a manage link does not add the credentials to a copy that is already there. To store them, remove the recap and save it again from that link.
 - **Adding a different recap** of a video asks the user to confirm a replacement. Until then nothing changes.
 
-All network work of one browser runs inside one [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and local storage is read again before every change, so two tabs cannot overwrite each other. Each request times out after 5 seconds.
+All network work of one browser runs inside one [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and local storage is read again before every change, so two tabs cannot overwrite each other. A save or remove made while the browser is pairing waits for the pairing to end, then syncs like any other. Each request times out after 5 seconds.
 
 ### Playback
 
@@ -131,11 +131,11 @@ Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm 
 
 ## Where the code lives
 
-| Side         | Location                                                       |
-| ------------ | -------------------------------------------------------------- |
-| API contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts` |
-| Web client   | `apps/web/src/shared/library/` (`sync.ts`, `storage.ts`)       |
-| Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                    |
-| Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                |
-| Worker       | `apps/worker/src/routes/sync.ts`, `syncGroup.ts`               |
-| Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`     |
+| Side         | Location                                                               |
+| ------------ | ---------------------------------------------------------------------- |
+| API contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts`         |
+| Web client   | `apps/web/src/shared/library/` (`sync.ts`, `syncApi.ts`, `storage.ts`) |
+| Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                            |
+| Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                        |
+| Worker       | `apps/worker/src/routes/sync.ts`, `syncGroup.ts`                       |
+| Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`             |
