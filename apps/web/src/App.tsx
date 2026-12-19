@@ -39,7 +39,7 @@ export function App() {
         path="/saved"
         element={
           librarySyncEnabled && hash.startsWith("#sync=") ? (
-            <PairingPage />
+            <PairingPage key={hash} />
           ) : (
             <CollectionPage />
           )

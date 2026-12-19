@@ -10,7 +10,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { Link, MemoryRouter, useLocation } from "react-router-dom";
+import { Link, MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { App } from "../src/App";
 import { decryptJson, type Recap } from "@commonplace/video-util";
 import { LibraryStorage, type WebRecap } from "../src/shared/library/storage";
@@ -163,6 +163,83 @@ test("a pairing finishing after navigation does not redirect the user", async ()
   await screen.findByText(first.abstract);
   await waitFor(() => expect(state().pairing).toBe(pairing));
   expect(screen.getByText(first.abstract)).toBeTruthy();
+});
+
+test("switching invitations clears the previous pairing error", async () => {
+  const firstInvitation = `${"a".repeat(43)}.${"b".repeat(43)}`;
+  const secondInvitation = `${"c".repeat(43)}.${"d".repeat(43)}`;
+  vi.spyOn(librarySync, "connect").mockResolvedValue("too-large");
+  function SwitchInvitation() {
+    const navigate = useNavigate();
+    return (
+      <button onClick={() => navigate(`/saved#sync=${secondInvitation}`)}>
+        Open another invitation
+      </button>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[`/saved#sync=${firstInvitation}`]}>
+      <App />
+      <SwitchInvitation />
+    </MemoryRouter>,
+  );
+  await clickWhenEnabled("Connect this browser");
+  expect((await screen.findByRole("alert")).textContent).toContain("too large");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open another invitation" }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "Connect this browser" })
+      .hasAttribute("disabled"),
+  ).toBe(false);
+});
+
+test("switching invitations while pairing ignores the previous completion", async () => {
+  const firstInvitation = await createGroup();
+  await useDevice("B");
+  const secondInvitation = `${"c".repeat(43)}.${"d".repeat(43)}`;
+  const release = service.hold();
+  const connect = vi.spyOn(librarySync, "connect");
+  service.requests.length = 0;
+  function SwitchInvitation() {
+    const navigate = useNavigate();
+    const location = useLocation();
+    return (
+      <>
+        <button onClick={() => navigate(`/saved#sync=${secondInvitation}`)}>
+          Open another invitation
+        </button>
+        <output data-testid="current-invitation">
+          {location.hash === `#sync=${secondInvitation}` ? "second" : "other"}
+        </output>
+      </>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[`/saved#sync=${firstInvitation}`]}>
+      <App />
+      <SwitchInvitation />
+    </MemoryRouter>,
+  );
+  await clickWhenEnabled("Connect this browser");
+  await waitFor(() => expect(service.requests).toContain("GET library"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Open another invitation" }),
+  );
+  const newButton = screen.queryByRole<HTMLButtonElement>("button", {
+    name: "Connect this browser",
+  });
+  const isReady = Boolean(newButton && !newButton.disabled);
+  await act(async () => {
+    release();
+    await connect.mock.results[0].value;
+  });
+  expect(Boolean(localStorage.getItem(STATE_KEY))).toBe(true);
+  expect(screen.getByTestId("current-invitation").textContent).toBe("second");
+  expect(isReady).toBe(true);
+  expect(screen.getByText(/connected to another group/)).toBeTruthy();
 });
 
 test("invalid and already connected invitations do not offer to connect", async () => {
