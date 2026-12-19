@@ -2,6 +2,11 @@ import { styled } from "@linaria/react";
 import { Link } from "react-router-dom";
 import { ErrorNotice } from "../../shared/library/Library.styles";
 import { librarySyncEnabled } from "../../shared/library/sync";
+import {
+  SyncBanner,
+  SyncIcon,
+  SyncText,
+} from "../../shared/library/SyncStatus";
 import { useLibrary, useLibrarySync } from "../../shared/library/useLibrary";
 import { LogoLink, LogoMark, PRODUCT_NAME } from "../../shared/brand/Logo";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
@@ -15,8 +20,10 @@ export function LandingPage() {
       <TopBar>
         <LogoLink />
         <Spacer />
+        <SyncIcon />
         <ThemeSelect />
       </TopBar>
+      <SyncBanner />
       {entries.length || error || librarySyncEnabled ? (
         <ReturnStrip aria-label="Saved recaps">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -34,16 +41,7 @@ export function LandingPage() {
                   </strong>
                 ) : null}
                 <small>
-                  {!librarySyncEnabled ? (
-                    "In this browser"
-                  ) : connected ? (
-                    "This browser is connected."
-                  ) : (
-                    <>
-                      Sync recaps and playback across your devices.{" "}
-                      <Link to="/saved#connect">Connect devices</Link>
-                    </>
-                  )}
+                  {!librarySyncEnabled ? "In this browser" : <SyncText />}
                 </small>
               </>
             )}

@@ -502,6 +502,25 @@ test.each(["save", "remove"])(
   },
 );
 
+test("the library banner retries an offline save and clears after success", async () => {
+  await createGroup();
+  service.goOffline();
+  expect(await librarySync.save({ recap: first })).toBe("failed");
+  open("/saved");
+  expect(await screen.findByRole("button", { name: "Try again" })).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Devices: Not synced" }),
+  ).toBeTruthy();
+
+  service.goOnline();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull(),
+  );
+  await waitFor(() => expect(librarySync.getSnapshot().status).toBe("synced"));
+  expect(await onlineTitles()).toEqual([first.video.title]);
+});
+
 test("the pending library change is persisted before its upload finishes", async () => {
   await createGroup();
   const release = service.hold();

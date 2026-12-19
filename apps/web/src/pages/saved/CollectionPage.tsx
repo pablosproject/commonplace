@@ -3,6 +3,11 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { ErrorNotice } from "../../shared/library/Library.styles";
 import { useLibrary } from "../../shared/library/useLibrary";
+import {
+  SyncBanner,
+  SyncIcon,
+  SyncText,
+} from "../../shared/library/SyncStatus";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
 import { TopBar } from "../../shared/ui/TopBar";
 import { SyncControls } from "./SyncControls";
@@ -33,8 +38,10 @@ export function CollectionPage() {
       <TopBar>
         <LogoLink />
         <Spacer />
+        <SyncIcon />
         <ThemeSelect />
       </TopBar>
+      <SyncBanner />
       <LibraryMain data-view={view}>
         <Heading>
           <h1>
@@ -68,6 +75,7 @@ export function CollectionPage() {
             </ViewButton>
           </ViewSwitch>
         </Heading>
+        <SyncText />
         {typeof notice === "string" ? <p role="status">{notice}</p> : null}
         {error ? (
           <ErrorNotice role="alert">{error}</ErrorNotice>
