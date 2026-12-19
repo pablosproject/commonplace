@@ -68,7 +68,7 @@ Removing a saved video deletes the local recap and all its saved credentials, wi
 
 **The pairing link and QR code are a secret.** Anyone who has either can read and change your library and manage your short links. Browser history, extensions and whatever you use to send the link may retain it. The pairing is kept unencrypted in the browser's storage.
 
-**Retention:** the online copy is deleted 30 days after the last accepted write of the library or the playback positions. Reading it does not extend it. Deletion is retried if storage is unavailable, so it can happen later than 30 days.
+**Retention:** the online copy is deleted 30 days after the last accepted write of the library or the playback positions. Reading it does not extend it. If storage is unavailable, deletion is retried and can happen later. After a prolonged failure, the copy can remain until a later accepted write restarts the 30 days.
 
 **Unlinking** stops syncing on that browser and keeps its library. It does not revoke the pairing link, disconnect other browsers, delete the online copy or recall anything already copied.
 

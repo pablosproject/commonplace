@@ -121,7 +121,7 @@ Over the limit, the save stays on this device and is not sent, and the app says 
 
 ## Expiry
 
-The online copy is deleted, both parts together, 30 days after the last accepted write of either, by the group object's alarm. Reads don't extend it. Deletion is retried if storage is unavailable, so it can happen later than 30 days. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
+The online copy is deleted, both parts together, 30 days after the last accepted write of either, by the group object's alarm. Reads don't extend it. If storage is unavailable, deletion is retried and can happen later. After a prolonged failure, the copy can remain until a later accepted write restarts the 30 days. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
 
 ## Debugging
 
