@@ -123,7 +123,9 @@ The online copy is deleted 30 days after its last write, by an R2 lifecycle rule
 
 ## Debugging
 
-Logging is already on in `npm run dev:worker`, which builds with `VITE_SYNC_LOG=1`. In any other build, run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console, and `localStorage.removeItem("commonplace.debug.sync")` to stop. Removing that setting does not silence a `VITE_SYNC_LOG=1` build. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
+`npm run dev:worker` starts Vite at `http://localhost:8787` with hot reload and proxies `/api/*` to the local Worker on port 8788. Frontend edits update the browser automatically, without rebuilding `apps/web/dist`. The command enables sync and logging (`VITE_LIBRARY_SYNC=1`, `VITE_SYNC_LOG=1`); Ctrl+C stops both servers. The browser origin stays the same, preserving its saved library and pairing.
+
+Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm run dev:worker`. It is always disabled in production builds; there is no localStorage toggle. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
 
 ## Where the code lives
 

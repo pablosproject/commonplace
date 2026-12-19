@@ -32,8 +32,12 @@ namespace_id = "1002"
 limit = 30
 period = 60
 
-# Local development (`npm run dev:worker`): local R2 and relaxed rate limits.
+# Local development (`npm run dev:worker`): Vite serves the app; Wrangler serves the API.
 [env.dev]
+
+[env.dev.assets]
+directory = "apps/web/public"
+binding = "ASSETS"
 
 [[env.dev.r2_buckets]]
 binding = "LIBRARY_SYNC"
