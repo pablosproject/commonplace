@@ -5,10 +5,13 @@ import {
   act,
   cleanup,
   fireEvent,
+  render,
   screen,
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Link, MemoryRouter, useLocation } from "react-router-dom";
+import { App } from "../src/App";
 import { decryptJson, type Recap } from "@commonplace/video-util";
 import { LibraryStorage, type WebRecap } from "../src/shared/library/storage";
 import { LibrarySync } from "../src/shared/library/sync";
@@ -84,10 +87,137 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test("pairing confirmation and cancellation replace the secret without connecting", async () => {
+  const pairing = await createGroup();
+  await useDevice("B");
+  service.requests.length = 0;
+  function Location() {
+    const location = useLocation();
+    return (
+      <output data-testid="location">
+        {location.pathname}
+        {location.search}
+        {location.hash}
+      </output>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[`/saved?view=grid#sync=${pairing}`]}>
+      <App />
+      <Location />
+    </MemoryRouter>,
+  );
+  expect(
+    screen.getByRole("heading", { name: "Connect this browser" }),
+  ).toBeTruthy();
+  expect(screen.getByText(/Recaps from the online library/)).toBeTruthy();
+  expect(service.requests).toEqual([]);
+  await clickWhenEnabled("Cancel");
+  expect(screen.getByTestId("location").textContent).toBe("/saved?view=grid");
+  expect(localStorage.getItem(STATE_KEY)).toBeNull();
+  expect(service.requests).toEqual([]);
+});
+
+test("successful confirmation replaces the invitation in the current history entry", async () => {
+  const pairing = await createGroup();
+  await useDevice("B");
+  function Location() {
+    const location = useLocation();
+    return (
+      <output data-testid="location">
+        {location.pathname}
+        {location.search}
+        {location.hash}
+      </output>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[`/saved#sync=${pairing}`]}>
+      <App />
+      <Location />
+    </MemoryRouter>,
+  );
+  expect(
+    service.requests.filter((request) => request === "GET library"),
+  ).toHaveLength(0);
+  await clickWhenEnabled("Connect this browser");
+  await screen.findByRole("heading", { name: /^Your recaps/ });
+  expect(screen.getByTestId("location").textContent).toBe("/saved");
+  expect(state().pairing).toBe(pairing);
+});
+
+test("a pairing finishing after navigation does not redirect the user", async () => {
+  local().save({ recap: first });
+  const pairing = await createGroup();
+  await useDevice("B");
+  const release = service.hold();
+  render(
+    <MemoryRouter initialEntries={[`/saved#sync=${pairing}`]}>
+      <App />
+      <Link to={`/saved/${first.video.id}`}>Open recap</Link>
+    </MemoryRouter>,
+  );
+  await clickWhenEnabled("Connect this browser");
+  fireEvent.click(screen.getByRole("link", { name: "Open recap" }));
+  release();
+  await screen.findByText(first.abstract);
+  await waitFor(() => expect(state().pairing).toBe(pairing));
+  expect(screen.getByText(first.abstract)).toBeTruthy();
+});
+
+test("invalid and already connected invitations do not offer to connect", async () => {
+  const pairing = await createGroup();
+  open(`/saved#sync=${pairing}`);
+  expect(screen.getByText(/already connected to this group/)).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Connect this browser" }),
+  ).toBeNull();
+  cleanup();
+  open(`/saved#sync=${"x".repeat(43)}.${"y".repeat(43)}`);
+  expect(screen.getByText(/connected to another group/)).toBeTruthy();
+  cleanup();
+  open("/saved#sync=invalid");
+  expect(screen.getByRole("alert").textContent).toContain("invalid");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("a group changed in another tab requires a new request to reveal its link", async () => {
+  const originalPairing = await createGroup();
+  open("/devices");
+  await clickWhenEnabled("Add a device");
+  expect(screen.getByAltText("Private pairing QR code")).toBeTruthy();
+
+  const otherPairing = `${"x".repeat(43)}.${"y".repeat(43)}`;
+  act(() => {
+    localStorage.setItem(
+      STATE_KEY,
+      JSON.stringify({ ...state(), pairing: otherPairing }),
+    );
+    window.dispatchEvent(new StorageEvent("storage", { key: STATE_KEY }));
+  });
+
+  expect(screen.queryByLabelText("Private pairing link")).toBeNull();
+  expect(screen.queryByAltText("Private pairing QR code")).toBeNull();
+  await clickWhenEnabled("Add a device");
+  expect(screen.getByAltText("Private pairing QR code")).toBeTruthy();
+
+  act(() => {
+    localStorage.setItem(
+      STATE_KEY,
+      JSON.stringify({ ...state(), pairing: originalPairing }),
+    );
+    window.dispatchEvent(new StorageEvent("storage", { key: STATE_KEY }));
+  });
+  expect(screen.queryByLabelText("Private pairing link")).toBeNull();
+  expect(screen.queryByAltText("Private pairing QR code")).toBeNull();
+});
+
 test("a third browser pairs from any connected browser and every library becomes the union", async () => {
   local().save({ recap: first });
   const pairing = await createGroup();
-  open("/saved");
+  open("/devices");
+  expect(screen.queryByAltText("Private pairing QR code")).toBeNull();
+  await clickWhenEnabled("Add a device");
   expect(screen.getByAltText("Private pairing QR code")).toBeTruthy();
   expect(screen.getByText(/manage your short links/)).toBeTruthy();
 
@@ -97,7 +227,7 @@ test("a third browser pairs from any connected browser and every library becomes
   expect(screen.getByText(/The online copy expires after 30/)).toBeTruthy();
   expect(screen.getByText(/the online copy is kept/)).toBeTruthy();
   await clickWhenEnabled("Connect this browser");
-  await screen.findByText("This browser is connected.");
+  await screen.findByRole("heading", { name: /^Your recaps/ });
   expect(titles()).toEqual([second.video.title, first.video.title].sort());
 
   const fromB = state().pairing;
@@ -171,8 +301,8 @@ test("an unreachable service leaves the browser unconnected, and the same link c
   expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
 
   service.goOnline();
-  await clickWhenEnabled("Connect this browser");
-  await screen.findByText("This browser is connected.");
+  await clickWhenEnabled("Try again");
+  await screen.findByRole("heading", { name: /^Your recaps/ });
   expect(entries()).toHaveLength(2);
 });
 
@@ -713,40 +843,23 @@ test("an offline removal says the recap may come back", async () => {
   expect(entries()).toEqual([]);
 });
 
-test.each(["removal", "pairing"])(
-  "a slow %s does not leave the recap opened in the meantime",
-  async (operation) => {
-    local().save({ recap: first });
-    local().save({ recap: second });
-    const pairing = await createGroup();
-    if (operation === "pairing") {
-      await useDevice("B");
-      local().save({ recap: first });
-    }
-
-    const release = service.hold();
-    if (operation === "removal") {
-      open(`/saved/${second.video.id}`);
-      await options();
-      await clickWhenEnabled("Remove from saved");
-      fireEvent.click(screen.getByRole("link", { name: "View your recaps" }));
-    } else {
-      open(`/saved#sync=${pairing}`);
-      await clickWhenEnabled("Connect this browser");
-    }
-
-    fireEvent.click(
-      screen.getAllByRole("link", { name: new RegExp(first.video.title) })[0],
-    );
-    release();
-    await waitFor(() =>
-      expect(localTitles()).toHaveLength(operation === "removal" ? 1 : 2),
-    );
-    await refresh();
-
-    expect(screen.getByText(first.abstract)).toBeTruthy();
-  },
-);
+test("a slow removal does not leave the recap opened in the meantime", async () => {
+  local().save({ recap: first });
+  local().save({ recap: second });
+  await createGroup();
+  const release = service.hold();
+  open(`/saved/${second.video.id}`);
+  await options();
+  await clickWhenEnabled("Remove from saved");
+  fireEvent.click(screen.getByRole("link", { name: "View your recaps" }));
+  fireEvent.click(
+    screen.getAllByRole("link", { name: new RegExp(first.video.title) })[0],
+  );
+  release();
+  await waitFor(() => expect(localTitles()).toHaveLength(1));
+  await refresh();
+  expect(screen.getByText(first.abstract)).toBeTruthy();
+});
 
 test("a save that finds the browser unlinked stores management access as without sync", async () => {
   local().save({ recap: first });
@@ -812,13 +925,13 @@ test.each(["creating", "joining"])(
     });
     const before = localStorage.getItem(LIBRARY_KEY);
 
-    open(pairing ? `/saved#sync=${pairing}` : "/saved");
+    open(pairing ? `/saved#sync=${pairing}` : "/devices");
     await clickWhenEnabled(
       pairing ? "Connect this browser" : "Enable recap sync",
     );
 
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "This browser is not connected. Your recaps have not changed. The library is too large to sync.",
+      "Your library is too large to sync.",
     );
     expect(localStorage.getItem(STATE_KEY)).toBeNull();
     expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
@@ -988,8 +1101,12 @@ test("unlinking keeps the recaps, stops requests and leaves the others connected
   const pairing = await createGroup();
   await useDevice("B");
   await join(pairing);
-  open("/saved");
+  open("/devices");
+  await clickWhenEnabled("Add a device");
+  expect(screen.getByAltText("Private pairing QR code")).toBeTruthy();
   await clickWhenEnabled("Unlink this browser");
+  expect(screen.queryByAltText("Private pairing QR code")).toBeNull();
+  expect(screen.queryByLabelText("Private pairing link")).toBeNull();
   expect(localStorage.getItem(STATE_KEY)).toBeNull();
   expect(entries()).toHaveLength(1);
   service.requests.length = 0;
@@ -998,7 +1115,7 @@ test("unlinking keeps the recaps, stops requests and leaves the others connected
   expect(service.requests).toEqual([]);
 
   await clickWhenEnabled("Enable recap sync");
-  await screen.findByText("This browser is connected.");
+  await screen.findByRole("button", { name: "Unlink this browser" });
   expect(state().pairing).not.toBe(pairing);
 
   await useDevice("A");

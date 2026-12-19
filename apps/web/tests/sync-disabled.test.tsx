@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
+import { App } from "../src/App";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import {
@@ -27,6 +28,15 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   sync.useLibrarySync.mockClear();
+});
+
+test("the devices route does not exist when sync is disabled", () => {
+  render(
+    <MemoryRouter initialEntries={["/devices"]}>
+      <App />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
 });
 
 test("disabled sync surfaces neither subscribe nor start status timers", () => {

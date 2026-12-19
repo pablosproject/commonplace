@@ -13,7 +13,7 @@ The browsers that share a library form a **sync group**, defined by two random 3
 | `pairingKey`    | identifies the group, authorizes reads and writes | yes, as a bearer   |
 | `encryptionKey` | encrypts and decrypts the data on the devices     | never              |
 
-The **pairing link** is `/saved#sync=<pairingKey>.<encryptionKey>`. Every connected browser offers it as a link and as a locally generated QR code, so there is no primary device. Opening it connects nothing until the user confirms.
+The **pairing link** is `/saved#sync=<pairingKey>.<encryptionKey>`. In `/devices`, a connected browser reveals the link and locally generated QR code only after choosing Add a device; there is no primary device. Anyone with the link can access and change the library, including management access. Opening it shows a full-page confirmation and connects nothing until the user confirms. Confirming successfully or cancelling replaces the invitation in the current history entry with the library address. An already connected browser is told whether the invitation is for its current group or another one.
 
 - **Creating a group** uploads the local library.
 - **Joining** merges the local library with the online one. For a video on both sides, the whole online copy wins, management access included.
@@ -32,6 +32,11 @@ type SyncState = {
   pairing: string; // "<pairingKey>.<encryptionKey>"
   libraryVersion: number; // last online version received or sent
   progressVersion: number; // 0 = never synced
+  libraryError?: "pending" | "too-large";
+  libraryRevision?: number;
+  positionRevision?: number;
+  positionPending?: boolean;
+  lastSyncedAt?: number;
 };
 ```
 
@@ -75,10 +80,10 @@ A connected browser refreshes when the app opens, when the page changes, and whe
 | Online          | Action                          |
 | --------------- | ------------------------------- |
 | higher          | download it and replace my copy |
-| equal           | nothing                         |
+| equal           | upload pending changes, if any  |
 | lower or absent | upload mine                     |
 
-Local versions move only with an accepted upload or a download. If a refresh upload is rejected, the next refresh reconciles the copies. On the first sync of positions, online and local ones are merged (the online one wins) and uploaded.
+Local versions move only with an accepted upload or a download. Pending local changes retry on refresh when the online version is unchanged; a newer online copy replaces them. Oversized libraries are not retried until a new local change or a newer online copy resolves the condition. If a refresh upload is rejected, the next refresh reconciles the copies. On the first sync of positions, online and local ones are merged (the online one wins) and uploaded. Sync now and Try again use the same refresh operation.
 
 `/saved/:videoId` waits for the refresh only when the recap is not on the device yet. Other pages don't wait. There is no push from the server.
 
@@ -98,14 +103,16 @@ All network work of one browser runs inside one [Web Lock](https://developer.moz
 
 ### Playback
 
-- The position is sent on pause, at the end of the video, about every 30 seconds during playback, and right after a jump: a timestamp click, or a move of more than about 2 seconds in the player, also while paused. A jump is sent once the position settles, within about a second, so a run of quick jumps sends only the last position. In every case it is sent only if the second changed. A failed send shows no warning: the next one carries the newer position.
+- The position is sent on pause, at the end of the video, about every 30 seconds during playback, and right after a jump: a timestamp click, or a move of more than about 2 seconds in the player, also while paused. A jump is sent once the position settles, within about a second, so a run of quick jumps sends only the last position. In every case it is sent only if the second changed. A failed send marks the position as not synced; the next refresh or position send retries it unless a newer online copy replaces it.
 - After the page was suspended, for example on a locked phone, its old minute is not sent until the video has played on.
 - Sync never stops or moves a playing video. A player that is not playing moves to the synced position after a refresh, without starting.
 - A recap removed on another device stays on screen until the user leaves it. Its player does not bring it back.
 
 ## When sync fails
 
-If the service cannot be reached, the action still applies on this device and the app says it was not synced, unless the user has already left the page. There is **no queue**: the change goes out with the next accepted upload from this device. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
+Home, the library and the player show the sync status and link to Devices. An unsent save or removal shows a warning with Try again; an oversized library shows a warning without retry. A failed refresh or position send shows an error status without the library warning, and the player labels an unsent position. The status clears after a successful retry or replacement by a newer online copy.
+
+If the service cannot be reached, the action still applies on this device and the app says it was not synced, unless the user has already left the page. Pending changes are persisted and retried on the next refresh if the online version has not advanced. There is **no queue** of individual actions: the device uploads its current copy. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
 
 Also accepted:
 
@@ -135,7 +142,7 @@ Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm 
 | ------------ | ---------------------------------------------------------------------- |
 | API contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts`         |
 | Web client   | `apps/web/src/shared/library/` (`sync.ts`, `syncApi.ts`, `storage.ts`) |
-| Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                            |
+| Pairing UI   | `apps/web/src/pages/saved/DevicesPage.tsx`, `PairingPage.tsx`          |
 | Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                        |
 | Worker       | `apps/worker/src/routes/sync.ts`, `syncGroup.ts`                       |
 | Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`             |
