@@ -7,6 +7,7 @@ import {
 } from "@commonplace/video-util";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import { rateLimit } from "./rateLimit";
 import { sha256 } from "./sha256";
@@ -15,10 +16,33 @@ const PART_ROUTE = `/:part{${SYNC_PARTS.join("|")}}`;
 const versionTagSchema = z.string().regex(/^"(0|[1-9]\d*)"$/);
 const invalidRequest = { error: "Invalid request" };
 
-export const librarySync = new Hono<{
+type SyncEnv = {
   Bindings: Env;
   Variables: { bucket: R2Bucket; key: string };
-}>();
+};
+
+const authorizeGroup = createMiddleware<SyncEnv>(async (c, next) => {
+  const bucket = c.env.LIBRARY_SYNC;
+  if (!bucket) {
+    return c.json({ error: "Not found" }, 404);
+  }
+
+  const authorization = c.req.header("Authorization") ?? "";
+  const pairingKey = syncSecretSchema.safeParse(
+    authorization.startsWith("Bearer ") ? authorization.slice(7) : null,
+  );
+  if (!pairingKey.success) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const group = toBase64Url(await sha256(pairingKey.data));
+  c.set("bucket", bucket);
+  c.set("key", `v1/${group}/${c.req.param("part")}`);
+
+  return next();
+});
+
+export const librarySync = new Hono<SyncEnv>();
 
 librarySync.use(
   PART_ROUTE,
@@ -27,26 +51,7 @@ librarySync.use(
     maxSize: SYNC_MAX_BODY_BYTES,
     onError: (c) => c.json({ error: "Request body too large" }, 413),
   }),
-  async (c, next) => {
-    const bucket = c.env.LIBRARY_SYNC;
-    if (!bucket) {
-      return c.json({ error: "Not found" }, 404);
-    }
-
-    const authorization = c.req.header("Authorization") ?? "";
-    const pairingKey = syncSecretSchema.safeParse(
-      authorization.startsWith("Bearer ") ? authorization.slice(7) : null,
-    );
-    if (!pairingKey.success) {
-      return c.json({ error: "Unauthorized" }, 401);
-    }
-
-    const group = toBase64Url(await sha256(pairingKey.data));
-    c.set("bucket", bucket);
-    c.set("key", `v1/${group}/${c.req.param("part")}`);
-
-    return next();
-  },
+  authorizeGroup,
 );
 
 librarySync.get(PART_ROUTE, async (c) => {
