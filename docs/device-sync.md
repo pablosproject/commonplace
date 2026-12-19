@@ -57,7 +57,7 @@ The library includes short-link management access. Encryption is the same as for
 | `GET`, optional `If-None-Match: "<version>"`  | `304` same version; `200` with the record otherwise; `204` absent or expired |
 | `PUT` with a record, at most 1 MiB as a whole | `204` accepted; `409` the stored version is equal or higher; `413` too large |
 
-Other responses: `400` invalid request, `401` missing or malformed key, `404` when the deployment has no sync storage, `429` rate limited, `500` when storage fails, including an exhausted quota.
+Other responses: `400` invalid request (including a body that is not sent as `application/json`), `401` missing or malformed key, `404` when the deployment has no sync storage, `429` rate limited, `500` when storage fails, including an exhausted quota.
 
 Both limits are per client IP. Reads share the limit of short-link reads, and opening a page costs two. Writes have their own limit of 20 per minute.
 
@@ -115,19 +115,19 @@ Also accepted:
 
 ## Size limit
 
-The limit is 1 MiB per encrypted part (and 8 MiB of JSON before compression). A typical recap takes 3 to 6 KiB of it, so the library holds about 200.
+The limit is 1 MiB per encrypted dataset (and 8 MiB of JSON before compression). A typical recap takes 3 to 6 KiB of it, so the library holds about 200.
 
 Over the limit, the save stays on this device and is not sent, and the app says so. The online copy is left as it was. The general rule still applies: a later change from another device can replace the local library. A library too large to upload cannot be paired.
 
 ## Expiry
 
-The online copy is deleted, both parts together, 30 days after the last accepted write of either, by the group object's alarm. Reads don't extend it. If storage is unavailable, deletion is retried and can happen later. After a prolonged failure, the copy can remain until a later accepted write restarts the 30 days. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
+The online copy is deleted, both datasets together, 30 days after the last accepted write of either, by the group object's alarm. Reads don't extend it. If storage is unavailable, deletion is retried and can happen later. After a prolonged failure, the copy can remain until a later accepted write restarts the 30 days. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
 
 ## Debugging
 
 `npm run dev:worker` starts Vite at `http://localhost:8787` with hot reload and proxies `/api/*` to the local Worker on port 8788. Frontend edits update the browser automatically, without rebuilding `apps/web/dist`. The command enables sync and logging (`VITE_LIBRARY_SYNC=1`, `VITE_SYNC_LOG=1`); Ctrl+C stops both servers. The browser origin stays the same, preserving its saved library and pairing.
 
-Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm run dev:worker`. It is always disabled in production builds; there is no localStorage toggle. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
+Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm run dev:worker`. It is always disabled in production builds; there is no localStorage toggle. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (dataset, version, size, status), failures and unlinking, never secrets or recap content.
 
 ## Where the code lives
 
@@ -137,5 +137,5 @@ Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm 
 | Web client   | `apps/web/src/shared/library/` (`sync.ts`, `storage.ts`)       |
 | Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                    |
 | Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                |
-| Worker       | `apps/worker/src/librarySync.ts`, `syncGroup.ts`               |
+| Worker       | `apps/worker/src/routes/sync.ts`, `syncGroup.ts`               |
 | Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`     |

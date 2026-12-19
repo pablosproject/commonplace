@@ -45,6 +45,7 @@ it.each(["GET", "PUT"])(
         headers: {
           Authorization: `Bearer ${"K".repeat(43)}`,
           "CF-Connecting-IP": "127.0.0.1",
+          "Content-Type": "application/json",
         },
         body:
           method === "PUT"

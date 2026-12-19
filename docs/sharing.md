@@ -64,7 +64,7 @@ Removing a saved video deletes the local recap and all its saved credentials, wi
 
 **When management access is not synced:** saving a recap that is already in the synced library, with the same content, changes nothing, so credentials from a manage link are not added to it; remove it and save it again to store them. When a browser joins a group and both sides have a recap of one video, the online copy wins: management access saved only in that browser for it is **lost**.
 
-**What the server sees:** the pairing key on each request (only its hash is stored), the version, size and date of each encrypted part, and the client IP, used for rate limiting. It cannot see which videos are saved or anything in them.
+**What the server sees:** the pairing key on each request (only its hash is stored), the version, size and date of each encrypted dataset, and the client IP, used for rate limiting. It cannot see which videos are saved or anything in them.
 
 **The pairing link and QR code are a secret.** Anyone who has either can read and change your library and manage your short links. Browser history, extensions and whatever you use to send the link may retain it. The pairing is kept unencrypted in the browser's storage.
 

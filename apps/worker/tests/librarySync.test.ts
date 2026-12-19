@@ -30,9 +30,9 @@ afterAll(async () => {
   await Promise.all([server.close(), expiryServer.close()]);
 });
 
-describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
+describe.each(SYNC_DATASETS)("GET and PUT %s", (dataset) => {
   it("answers 204 when nothing is stored", async () => {
-    const response = await get(newKey(), part, 1);
+    const response = await get(newKey(), dataset, 1);
 
     expect(response.status).toBe(204);
     expectApiHeaders(response);
@@ -41,12 +41,15 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
   it("returns the stored record unless the reader has its version", async () => {
     const key = newKey();
 
-    const created = await put(key, part, { version: 3, data: sealed("first") });
+    const created = await put(key, dataset, {
+      version: 3,
+      data: sealed("first"),
+    });
     expect(created.status).toBe(204);
     expectApiHeaders(created);
 
     for (const known of [undefined, 0, 2, 4]) {
-      const response = await get(key, part, known);
+      const response = await get(key, dataset, known);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
         version: 3,
@@ -55,29 +58,32 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
       expectApiHeaders(response);
     }
 
-    const unchanged = await get(key, part, 3);
+    const unchanged = await get(key, dataset, 3);
     expect(unchanged.status).toBe(304);
     expectApiHeaders(unchanged);
   });
 
   it("refuses equal and older versions without changing the record", async () => {
     const key = newKey();
-    await put(key, part, { version: 5, data: sealed("current") });
+    await put(key, dataset, { version: 5, data: sealed("current") });
 
     for (const version of [5, 4, 1]) {
-      const response = await put(key, part, { version, data: sealed("stale") });
+      const response = await put(key, dataset, {
+        version,
+        data: sealed("stale"),
+      });
       expect(response.status).toBe(409);
       expectApiHeaders(response);
     }
-    expect(await stored(key, part)).toEqual({
+    expect(await stored(key, dataset)).toEqual({
       version: 5,
       data: sealed("current"),
     });
 
     expect(
-      (await put(key, part, { version: 9, data: sealed("next") })).status,
+      (await put(key, dataset, { version: 9, data: sealed("next") })).status,
     ).toBe(204);
-    expect(await stored(key, part)).toEqual({
+    expect(await stored(key, dataset)).toEqual({
       version: 9,
       data: sealed("next"),
     });
@@ -91,12 +97,12 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
         sealed(`${name}${version}`),
       );
       const responses = await Promise.all(
-        bodies.map((data) => put(key, part, { version, data })),
+        bodies.map((data) => put(key, dataset, { version, data })),
       );
 
       const statuses = responses.map((response) => response.status);
       expect([...statuses].sort()).toEqual([204, 409, 409, 409]);
-      expect(await stored(key, part)).toEqual({
+      expect(await stored(key, dataset)).toEqual({
         version,
         data: bodies[statuses.indexOf(204)],
       });
@@ -109,17 +115,17 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
     for (const existing of [false, true]) {
       const key = newKey();
       if (existing) {
-        await put(key, part, { version: 1, data: sealed("base") });
+        await put(key, dataset, { version: 1, data: sealed("base") });
       }
 
       const responses = await Promise.all(
         versions.map((version) =>
-          put(key, part, { version, data: sealed(`v${version}`) }),
+          put(key, dataset, { version, data: sealed(`v${version}`) }),
         ),
       );
 
       expect(responses.at(-1)?.status).toBe(204);
-      expect(await stored(key, part)).toEqual({
+      expect(await stored(key, dataset)).toEqual({
         version: 7,
         data: sealed("v7"),
       });
@@ -140,17 +146,18 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
     ];
 
     for (const body of bodies) {
-      const response = await put(key, part, body);
+      const response = await put(key, dataset, body);
       expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "Invalid request" });
       expectApiHeaders(response);
     }
     for (const tag of ["1", '"01"', '"a"', "*", 'W/"1"']) {
-      const response = await server.fetch(`${SYNC_PATH}/${part}`, {
+      const response = await server.fetch(`${SYNC_PATH}/${dataset}`, {
         headers: { Authorization: `Bearer ${key}`, "If-None-Match": tag },
       });
       expect(response.status).toBe(400);
     }
-    expect((await get(key, part)).status).toBe(204);
+    expect((await get(key, dataset)).status).toBe(204);
   });
 
   it("requires a well-formed pairing key", async () => {
@@ -161,7 +168,7 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
       "Bearer short",
       `Bearer ${"!".repeat(43)}`,
     ]) {
-      const response = await server.fetch(`${SYNC_PATH}/${part}`, {
+      const response = await server.fetch(`${SYNC_PATH}/${dataset}`, {
         headers: authorization ? { Authorization: authorization } : {},
       });
       expect(response.status).toBe(401);
@@ -174,20 +181,47 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
     const data = "A".repeat(SYNC_MAX_BODY_BYTES - 100);
     const body = (version: number, bytes: number) =>
       JSON.stringify({ version, data }).padEnd(bytes);
-    expect((await put(key, part, body(1, SYNC_MAX_BODY_BYTES))).status).toBe(
+    expect((await put(key, dataset, body(1, SYNC_MAX_BODY_BYTES))).status).toBe(
       204,
     );
 
-    const response = await put(key, part, body(2, SYNC_MAX_BODY_BYTES + 1));
+    const response = await put(key, dataset, body(2, SYNC_MAX_BODY_BYTES + 1));
 
     expect(response.status).toBe(413);
     expectApiHeaders(response);
-    expect(await stored(key, part)).toEqual({ version: 1, data });
+    expect(await stored(key, dataset)).toEqual({ version: 1, data });
+  });
+
+  it("refuses a larger body that arrives as a stream without a length", async () => {
+    const key = newKey();
+    const chunk = new TextEncoder().encode("A".repeat(SYNC_MAX_BODY_BYTES / 2));
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.enqueue(new Uint8Array(1));
+        controller.close();
+      },
+    });
+
+    const response = await server.fetch(`${SYNC_PATH}/${dataset}`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": randomIp(),
+      },
+      body,
+      duplex: "half",
+    } as Parameters<typeof server.fetch>[1]);
+
+    expect(response.status).toBe(413);
+    expectApiHeaders(response);
   });
 });
 
 describe("sync storage", () => {
-  it("keeps groups and parts apart, under the hashed pairing key", async () => {
+  it("keeps groups and datasets apart, under the hashed pairing key", async () => {
     const first = newKey();
     const second = newKey();
     await put(first, "library", { version: 2, data: sealed("library") });
@@ -216,7 +250,7 @@ describe("sync storage", () => {
     expect(await tables(server, key)).toEqual(["__miniflare_do_name"]);
   });
 
-  it("has no other parts", async () => {
+  it("has no other datasets", async () => {
     const response = await server.fetch(`${SYNC_PATH}/settings`, {
       headers: { Authorization: `Bearer ${newKey()}` },
     });
@@ -228,7 +262,7 @@ describe("sync storage", () => {
 describe("expiry", () => {
   const retention = 30 * 24 * 60 * 60 * 1000;
 
-  it("moves 30 days past the last accepted write of either part", async () => {
+  it("moves 30 days past the last accepted write of either dataset", async () => {
     const key = newKey();
     const group = await expiringGroup(key);
 
@@ -249,14 +283,14 @@ describe("expiry", () => {
     expect(await group.alarmTime()).toBe(first);
 
     let previous = first;
-    for (const [part, version] of [
+    for (const [dataset, version] of [
       ["progress", 1],
       ["library", 2],
     ] as const) {
       await vi.waitFor(() =>
         expect(Date.now()).toBeGreaterThan(previous - retention),
       );
-      await put(key, part, { version, data: sealed("c") }, expiryServer);
+      await put(key, dataset, { version, data: sealed("c") }, expiryServer);
       const next = (await group.alarmTime()) ?? 0;
       expect(next).toBeGreaterThan(previous);
       previous = next;
@@ -266,15 +300,20 @@ describe("expiry", () => {
   it("deletes everything when the alarm fires", async () => {
     const key = newKey();
     const group = await expiringGroup(key);
-    for (const part of SYNC_DATASETS) {
-      await put(key, part, { version: 4, data: sealed(part) }, expiryServer);
+    for (const dataset of SYNC_DATASETS) {
+      await put(
+        key,
+        dataset,
+        { version: 4, data: sealed(dataset) },
+        expiryServer,
+      );
     }
 
     await group.expireNow();
 
     await vi.waitFor(async () => {
-      for (const part of SYNC_DATASETS) {
-        const response = await get(key, part, 4, expiryServer);
+      for (const dataset of SYNC_DATASETS) {
+        const response = await get(key, dataset, 4, expiryServer);
         expect(response.status).toBe(204);
       }
     });
@@ -299,12 +338,12 @@ describe("when expiry storage fails", () => {
     const alarm = await group.alarmTime();
 
     await group.breakStorage("setAlarm");
-    for (const [part, version] of [
+    for (const [dataset, version] of [
       ["library", 2],
       ["progress", 1],
     ] as const) {
       const body = { version, data: sealed("b") };
-      expect((await put(key, part, body, expiryServer)).status).toBe(500);
+      expect((await put(key, dataset, body, expiryServer)).status).toBe(500);
     }
 
     const library = await get(key, "library", undefined, expiryServer);
@@ -395,8 +434,13 @@ function sealed(label: string) {
   return Buffer.from(label.padEnd(48)).toString("base64url");
 }
 
-function get(key: string, part: SyncDataset, known?: number, target = server) {
-  return target.fetch(`${SYNC_PATH}/${part}`, {
+function get(
+  key: string,
+  dataset: SyncDataset,
+  known?: number,
+  target = server,
+) {
+  return target.fetch(`${SYNC_PATH}/${dataset}`, {
     headers: {
       Authorization: `Bearer ${key}`,
       ...(known === undefined ? {} : { "If-None-Match": `"${known}"` }),
@@ -406,12 +450,12 @@ function get(key: string, part: SyncDataset, known?: number, target = server) {
 
 function put(
   key: string,
-  part: SyncDataset,
+  dataset: SyncDataset,
   body: unknown,
   target = server,
   ip = randomIp(),
 ) {
-  return target.fetch(`${SYNC_PATH}/${part}`, {
+  return target.fetch(`${SYNC_PATH}/${dataset}`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${key}`,
@@ -422,8 +466,8 @@ function put(
   });
 }
 
-async function stored(key: string, part: SyncDataset) {
-  return (await get(key, part)).json();
+async function stored(key: string, dataset: SyncDataset) {
+  return (await get(key, dataset)).json();
 }
 
 function groupName(key: string) {

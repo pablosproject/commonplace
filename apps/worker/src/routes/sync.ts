@@ -9,18 +9,19 @@ import {
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
+import { validator } from "hono/validator";
 import { z } from "zod";
-import { rateLimit } from "./rateLimit";
-import { sha256 } from "./sha256";
-import type { SyncGroup } from "./syncGroup";
+import { rateLimit } from "../middleware/rateLimit";
+import { sha256 } from "../lib/sha256";
+import type { SyncGroup } from "../syncGroup";
 
-const PART_ROUTE = `/:part{${SYNC_DATASETS.join("|")}}`;
+const DATASET_ROUTE = `/:dataset{${SYNC_DATASETS.join("|")}}`;
 const versionTagSchema = z.string().regex(/^"(0|[1-9]\d*)"$/);
 const invalidRequest = { error: "Invalid request" };
 
 type SyncEnv = {
   Bindings: Env;
-  Variables: { group: DurableObjectStub<SyncGroup>; part: SyncDataset };
+  Variables: { group: DurableObjectStub<SyncGroup>; dataset: SyncDataset };
 };
 
 const authorizeGroup = createMiddleware<SyncEnv>(async (c, next) => {
@@ -39,15 +40,15 @@ const authorizeGroup = createMiddleware<SyncEnv>(async (c, next) => {
 
   const group = toBase64Url(await sha256(pairingKey.data));
   c.set("group", groups.getByName(group));
-  c.set("part", c.req.param("part") as SyncDataset);
+  c.set("dataset", c.req.param("dataset") as SyncDataset);
 
   return next();
 });
 
-export const librarySync = new Hono<SyncEnv>();
+export const syncRoutes = new Hono<SyncEnv>();
 
-librarySync.get(
-  PART_ROUTE,
+syncRoutes.get(
+  DATASET_ROUTE,
   rateLimit("READ_LIMITER"),
   authorizeGroup,
   async (c) => {
@@ -56,7 +57,7 @@ librarySync.get(
       return c.json(invalidRequest, 400);
     }
 
-    const record = await c.var.group.read(c.var.part);
+    const record = await c.var.group.read(c.var.dataset);
     if (!record) {
       return c.body(null, 204);
     }
@@ -69,28 +70,24 @@ librarySync.get(
   },
 );
 
-librarySync.put(
-  PART_ROUTE,
+syncRoutes.put(
+  DATASET_ROUTE,
   authorizeGroup,
   rateLimit("SYNC_WRITE_LIMITER"),
   bodyLimit({
     maxSize: SYNC_MAX_BODY_BYTES,
     onError: (c) => c.json({ error: "Request body too large" }, 413),
   }),
-  async (c) => {
-    let body: unknown;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json(invalidRequest, 400);
-    }
-
-    const record = syncRecordSchema.safeParse(body);
+  validator("json", (value, c) => {
+    const record = syncRecordSchema.safeParse(value);
     if (!record.success) {
       return c.json(invalidRequest, 400);
     }
 
-    const written = await c.var.group.write(c.var.part, record.data);
+    return record.data;
+  }),
+  async (c) => {
+    const written = await c.var.group.write(c.var.dataset, c.req.valid("json"));
     if (!written) {
       return c.json({ error: "A newer version is already stored" }, 409);
     }

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import { rateLimit } from "../src/rateLimit";
+import { rateLimit } from "../src/middleware/rateLimit";
 
 const app = new Hono<{ Bindings: Env }>();
 app.get("/", rateLimit("READ_LIMITER"), (c) => c.text("ok"));

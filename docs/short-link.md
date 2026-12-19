@@ -111,6 +111,6 @@ The browser library does not change this format or add the YouTube id to the URL
 | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | Shared codec | `packages/video-util/src/short-link.ts` (link builders, request and response schemas), `encrypted-json.ts` (encryption) |
 | Web consumer | `apps/web/src/pages/share/`, `apps/web/src/shared/sharing/`                                                             |
-| Worker       | `apps/worker/src/` (`api.ts` routes, `shortLinks.ts` storage, `rateLimit.ts`)                                           |
+| Worker       | `apps/worker/src/` (`api.ts` routes, `shortLinks.ts` storage, `middleware/rateLimit.ts`)                                |
 | Config       | `wrangler.toml` (KV namespace `SHORT_LINKS`, rate limits, static assets)                                                |
 | Tests        | `packages/video-util/tests/short-link.test.ts`, `apps/worker/tests/`                                                    |

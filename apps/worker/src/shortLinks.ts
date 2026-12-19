@@ -4,7 +4,7 @@ import {
   toBase64Url,
 } from "@commonplace/video-util";
 import { z } from "zod";
-import { sha256 } from "./sha256";
+import { sha256 } from "./lib/sha256";
 
 const metadataSchema = shortLinkRecordSchema.omit({ data: true }).extend({
   ownerHash: z.string().regex(/^[0-9a-f]{64}$/),
