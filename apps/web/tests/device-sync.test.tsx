@@ -477,18 +477,207 @@ test("an offline save says it may be replaced, and another device's change repla
   expect(localTitles()).toEqual([second.video.title]);
 });
 
-test("an unsent change survives while the online version is unchanged and goes out with the next one", async () => {
+test.each(["save", "remove"])(
+  "an unsent %s survives reload and retries when the online version is unchanged",
+  async (action) => {
+    if (action === "remove") {
+      local().save({ recap: first });
+    }
+    await createGroup();
+    service.goOffline();
+    expect(
+      await (action === "save"
+        ? librarySync.save({ recap: first })
+        : librarySync.remove(first.video.id)),
+    ).toBe("failed");
+    const reloaded = new LibrarySync(local());
+    expect(reloaded.getSnapshot().libraryError).toBe("pending");
+
+    service.goOnline();
+    await reloaded.refresh();
+    expect(await onlineTitles()).toEqual(
+      action === "save" ? [first.video.title] : [],
+    );
+    expect(new LibrarySync(local()).getSnapshot().libraryError).toBeUndefined();
+  },
+);
+
+test("the pending library change is persisted before its upload finishes", async () => {
   await createGroup();
+  const release = service.hold();
+  service.requests.length = 0;
+  const saving = librarySync.save({ recap: first });
+  await waitFor(() => expect(service.requests).toContain("PUT library"));
+  expect(new LibrarySync(local()).getSnapshot().libraryError).toBe("pending");
+  expect(librarySync.getSnapshot().status).toBe("syncing");
+  release();
+  expect(await saving).toBe("synced");
+  expect(librarySync.getSnapshot().libraryError).toBeUndefined();
+});
+
+test("a storage event publishes another tab's pending state", async () => {
+  await createGroup();
+  const otherTab = new LibrarySync(local());
+  const listener = vi.fn();
+  otherTab.subscribe(listener);
   service.goOffline();
   await librarySync.save({ recap: first });
-  service.goOnline();
+  window.dispatchEvent(new StorageEvent("storage", { key: STATE_KEY }));
+  expect(otherTab.getSnapshot()).toMatchObject({
+    status: "error",
+    libraryError: "pending",
+  });
+  expect(listener).toHaveBeenCalled();
+});
 
-  await refresh();
-  expect(localTitles()).toEqual([first.video.title]);
-  await librarySync.save({ recap: second });
+test("sync status distinguishes refresh failure, activity, and a successful refresh", async () => {
+  const sync = new LibrarySync(local());
+  expect(sync.getSnapshot().status).toBe("unlinked");
+  expect(await sync.connect()).toBe("connected");
+  expect(sync.getSnapshot().status).toBe("synced");
+  expect(sync.getSnapshot().lastSyncedAt).toEqual(expect.any(Number));
+
+  service.goOffline();
+  await sync.refresh();
+  expect(sync.getSnapshot()).toMatchObject({
+    status: "error",
+    refreshError: true,
+    positionError: false,
+  });
+
+  service.goOnline();
+  const release = service.hold();
+  const refreshing = sync.refresh();
+  expect(sync.getSnapshot()).toMatchObject({
+    status: "syncing",
+    refreshing: true,
+  });
+  release();
+  await refreshing;
+  expect(sync.getSnapshot()).toMatchObject({
+    status: "synced",
+    refreshing: false,
+    refreshError: false,
+  });
+  sync.disconnect();
+  expect(sync.getSnapshot()).toMatchObject({
+    status: "unlinked",
+    positionError: false,
+  });
+});
+
+test("position failures persist alongside a library error and retry on refresh", async () => {
+  local().save({ recap: first });
+  await createGroup();
+  service.goOffline();
+  expect(await librarySync.save({ recap: second })).toBe("failed");
+  await librarySync.reportPosition(first.video.id, 42);
+  const reloaded = new LibrarySync(local());
+  expect(reloaded.getSnapshot()).toMatchObject({
+    status: "error",
+    libraryError: "pending",
+    positionError: true,
+  });
+
+  service.goOnline();
+  await reloaded.refresh();
+  expect((await online("progress")).positions[first.video.id]).toBe(42);
   expect(await onlineTitles()).toEqual(
     [first.video.title, second.video.title].sort(),
   );
+  expect(reloaded.getSnapshot()).toMatchObject({
+    status: "synced",
+    positionError: false,
+  });
+  expect(reloaded.getSnapshot().libraryError).toBeUndefined();
+});
+
+test("a successful position send clears its error after an offline refresh", async () => {
+  local().save({ recap: first });
+  await createGroup();
+  service.goOffline();
+  await librarySync.reportPosition(first.video.id, 10);
+  await refresh();
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "error",
+    positionError: true,
+  });
+  service.goOnline();
+  await librarySync.reportPosition(first.video.id, 20);
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "synced",
+    positionError: false,
+    refreshError: false,
+  });
+});
+
+test("an older position response does not clear a newer pending position", async () => {
+  local().save({ recap: first });
+  await createGroup();
+  service.requests.length = 0;
+  const release = service.hold();
+  const firstSend = librarySync.reportPosition(first.video.id, 10);
+  await waitFor(() => expect(service.requests).toContain("PUT progress"));
+  const secondSend = librarySync.reportPosition(first.video.id, 20);
+  release();
+  await firstSend;
+  expect(new LibrarySync(local()).getSnapshot().positionError).toBe(true);
+  await secondSend;
+  expect((await online("progress")).positions[first.video.id]).toBe(20);
+  expect(librarySync.getSnapshot().positionError).toBe(false);
+});
+
+test("a position reported during a refresh is not replaced by the response", async () => {
+  local().save({ recap: first });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  await librarySync.reportPosition(first.video.id, 90);
+  await useDevice("A");
+  let sending: Promise<void> | undefined;
+  service.beforeNext("GET progress", () => {
+    sending = librarySync.reportPosition(first.video.id, 25);
+  });
+  await refresh();
+  await sending;
+  expect(positions()).toEqual([25]);
+  expect((await online("progress")).positions[first.video.id]).toBe(25);
+});
+
+test("disconnecting during a refresh prevents a stale remote copy from being applied", async () => {
+  local().save({ recap: first });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  await librarySync.save({ recap: second });
+  await useDevice("A");
+  service.requests.length = 0;
+  const release = service.hold();
+  const refreshing = librarySync.refresh();
+  await waitFor(() => expect(service.requests).toContain("GET library"));
+  librarySync.disconnect();
+  release();
+  await refreshing;
+  expect(localTitles()).toEqual([first.video.title]);
+  expect(librarySync.getSnapshot().status).toBe("unlinked");
+});
+
+test("a newer online position replaces an unsent local position and clears its error", async () => {
+  local().save({ recap: first });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  service.goOffline();
+  await librarySync.reportPosition(first.video.id, 20);
+  expect(librarySync.getSnapshot().positionError).toBe(true);
+
+  await useDevice("A");
+  service.goOnline();
+  await librarySync.reportPosition(first.video.id, 90);
+  await useDevice("B");
+  await refresh();
+  expect(positions()).toEqual([90]);
+  expect(librarySync.getSnapshot().positionError).toBe(false);
 });
 
 test("an offline removal says the recap may come back", async () => {
@@ -575,12 +764,18 @@ test("an oversized library stays on this device and leaves the online copy intac
   );
   expect(entries()).toHaveLength(2);
   expect(service.object("library")).toEqual(online);
+  expect(librarySync.getSnapshot().libraryError).toBe("too-large");
+  service.requests.length = 0;
+  await refresh();
+  expect(service.requests).not.toContain("PUT library");
+  expect(librarySync.getSnapshot().libraryError).toBe("too-large");
 
   await useDevice("A");
   await librarySync.save({ recap: third });
   await useDevice("B");
   await refresh();
   expect(localTitles()).toEqual([first.video.title, third.video.title]);
+  expect(librarySync.getSnapshot().libraryError).toBeUndefined();
 });
 
 test.each(["creating", "joining"])(
