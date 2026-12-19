@@ -17,8 +17,8 @@ export function syncService() {
     "fetch",
     vi.fn(async (path: string, init: RequestInit) => {
       const method = init.method ?? "GET";
-      const part = path.slice(path.lastIndexOf("/") + 1) as SyncDataset;
-      const request = `${method} ${part}`;
+      const dataset = path.slice(path.lastIndexOf("/") + 1) as SyncDataset;
+      const request = `${method} ${dataset}`;
       requests.push(request);
       await held;
       if (offline) {
@@ -30,7 +30,7 @@ export function syncService() {
       await write?.();
 
       const headers = new Headers(init.headers);
-      const key = `${headers.get("Authorization")}/${part}`;
+      const key = `${headers.get("Authorization")}/${dataset}`;
       if (method === "GET") {
         const object = objects.get(key);
         if (!object) {
@@ -75,19 +75,19 @@ export function syncService() {
     beforeNext(request: string, write: () => unknown) {
       competing.set(request, write);
     },
-    expire(part: SyncDataset) {
+    expire(dataset: SyncDataset) {
       for (const key of objects.keys()) {
-        if (key.endsWith(`/${part}`)) {
+        if (key.endsWith(`/${dataset}`)) {
           objects.delete(key);
         }
       }
     },
-    object(part: SyncDataset) {
-      return [...objects].find(([key]) => key.endsWith(`/${part}`))?.[1];
+    object(dataset: SyncDataset) {
+      return [...objects].find(([key]) => key.endsWith(`/${dataset}`))?.[1];
     },
-    bump(part: SyncDataset) {
+    bump(dataset: SyncDataset) {
       for (const [key, object] of objects) {
-        if (key.endsWith(`/${part}`)) {
+        if (key.endsWith(`/${dataset}`)) {
           objects.set(key, { ...object, version: object.version + 1 });
         }
       }

@@ -520,10 +520,10 @@ function progressUploads() {
     .length;
 }
 
-async function online(part: "library" | "progress") {
+async function online(dataset: "library" | "progress") {
   const [, key] = pairing.split(".");
   return (await decryptJson(
-    service.object(part)!.data,
+    service.object(dataset)!.data,
     key,
     8 * 1024 * 1024,
   )) as { entries: unknown[]; positions: Record<string, number> };

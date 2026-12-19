@@ -63,7 +63,7 @@ test("production never logs, even with VITE_SYNC_LOG=1", async () => {
   expect(debug).not.toHaveBeenCalled();
 });
 
-test("when enabled, an upload logs its part and outcome without secrets", async () => {
+test("when enabled, an upload logs its dataset and outcome without secrets", async () => {
   vi.stubEnv("VITE_SYNC_LOG", "1");
   const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
 
@@ -71,7 +71,7 @@ test("when enabled, an upload logs its part and outcome without secrets", async 
 
   const upload = debug.mock.calls.find(([event]) => event === "[sync] upload");
   expect(JSON.parse(upload?.[1])).toMatchObject({
-    part: "library",
+    dataset: "library",
     version: 1,
     status: 204,
   });

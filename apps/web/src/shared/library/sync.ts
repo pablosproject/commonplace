@@ -1,13 +1,7 @@
 import {
-  decryptJson,
-  encryptJson,
   generateEncryptionKey,
   PayloadTooLargeError,
-  SYNC_MAX_BODY_BYTES,
-  SYNC_PATH,
-  syncRecordSchema,
   syncSecretSchema,
-  type SyncDataset,
 } from "@commonplace/video-util";
 import { z } from "zod";
 import {
@@ -16,13 +10,12 @@ import {
   type LibraryStorage,
   type WebRecap,
 } from "./storage";
+import { readDataset, writeDataset } from "./syncApi";
 import { syncLog } from "./syncLog";
 
 const STATE_KEY = "commonplace.library-sync.v1";
 const LOCK_NAME = STATE_KEY;
 const ATTEMPTS = 4;
-const REQUEST_TIMEOUT_MS = 5000;
-const MAX_PLAINTEXT_BYTES = 8 * 1024 * 1024;
 
 const pairingKeysSchema = z.tuple([syncSecretSchema, syncSecretSchema]);
 const pairingSchema = z
@@ -54,7 +47,11 @@ export class LibrarySync {
 
   constructor(private library: LibraryStorage) {
     this.snapshot = { pairing: this.readState()?.pairing, refreshing: false };
-    window.addEventListener("storage", this.onStorage);
+    window.addEventListener("storage", ({ key }) => {
+      if (key === STATE_KEY || key === null) {
+        this.publish({ pairing: this.readState()?.pairing });
+      }
+    });
   }
 
   getSnapshot = () => this.snapshot;
@@ -148,12 +145,12 @@ export class LibrarySync {
 
           this.library.setPositions({ [videoId]: positionSeconds });
           const { progressVersion } = this.storedState(pairing);
-          if (await this.sendProgress(pairing, progressVersion + 1)) {
+          if (await this.pushProgress(pairing, progressVersion + 1)) {
             return;
           }
 
           // Another device wrote first: take its newer online copy, then store and send the position again.
-          await this.update(pairing);
+          await this.pull(pairing);
         }
       } catch (error) {
         logFailure("position not sent", error);
@@ -161,19 +158,13 @@ export class LibrarySync {
     });
   }
 
-  private onStorage = ({ key }: StorageEvent) => {
-    if (key === STATE_KEY || key === null) {
-      this.publish({ pairing: this.readState()?.pairing });
-    }
-  };
-
   private async runRefresh() {
     this.publish({ refreshing: true });
     try {
       await navigator.locks.request(LOCK_NAME, async () => {
         const pairing = this.readState()?.pairing;
         if (pairing) {
-          await this.update(pairing);
+          await this.pull(pairing);
         }
       });
     } catch (error) {
@@ -200,7 +191,12 @@ export class LibrarySync {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       // Read the online library; none means the invitation has no group (never created or expired).
       if (!online) {
-        const remote = await readPart("library", syncLibrarySchema, pairing, 0);
+        const remote = await readDataset(
+          "library",
+          syncLibrarySchema,
+          pairing,
+          0,
+        );
         if (remote.status !== "found") {
           return "group-absent";
         }
@@ -210,25 +206,23 @@ export class LibrarySync {
       }
 
       // Merge by video: the online entry wins over the local one.
-      const local = this.localEntries();
       const merged = [
         ...new Map(
-          [...local, ...online].map((entry) => [entry.recap.video.id, entry]),
+          [...this.localEntries(), ...online].map((entry) => [
+            entry.recap.video.id,
+            entry,
+          ]),
         ).values(),
       ];
-      // A rejected write means another device wrote first: read again and retry.
+
+      // Upload the union; a rejection means another device wrote first, so read again and retry.
       libraryVersion++;
-      const accepted = await writePart("library", pairing, libraryVersion, {
+      const accepted = await writeDataset("library", pairing, libraryVersion, {
         v: 1,
         entries: merged,
       });
       if (!accepted) {
         online = undefined;
-        continue;
-      }
-
-      // The local library may have changed during the upload: merge again.
-      if (JSON.stringify(this.localEntries()) !== JSON.stringify(local)) {
         continue;
       }
 
@@ -241,33 +235,29 @@ export class LibrarySync {
         throw error;
       }
 
-      // Positions can be synced later: a failure here does not fail the pairing.
-      try {
-        await this.refreshProgress(pairing);
-      } catch (error) {
-        logFailure("progress not synced", error);
-      }
-
+      await this.pullProgress(pairing);
       return "connected";
     }
 
     return "failed";
   }
 
+  // Applies a change of the library under the lock: refresh, apply locally, upload, and refresh again if another device wrote first.
   private change<T>(apply: (refreshed: boolean) => T) {
     return navigator.locks.request(
       LOCK_NAME,
-      async (): Promise<{ result: T; unsent?: Unsent }> => {
+      async (): Promise<{ result: T; synced: boolean; unsent?: Unsent }> => {
+        // Without a pairing the change only applies locally.
         const pairing = this.readState()?.pairing;
         if (!pairing) {
-          return { result: apply(false) };
+          return { result: apply(false), synced: false };
         }
 
         for (let attempt = 1; ; attempt++) {
           // Get the latest online copy; if that fails, the change stays local and is returned as unsent.
           let unsent: Unsent | undefined;
           try {
-            await this.update(pairing);
+            await this.pull(pairing);
           } catch (error) {
             unsent = this.unsentReason(pairing, error);
           }
@@ -275,49 +265,41 @@ export class LibrarySync {
           // Apply the change locally; a replacement waits for the user's confirmation.
           const result = apply(!unsent);
           if (result === "replacement-required" || unsent) {
-            return { result, unsent };
+            return { result, synced: false, unsent };
           }
 
           // Send it as the next version; a rejection means another device wrote first.
           try {
             const { libraryVersion } = this.storedState(pairing);
-            if (await this.sendLibrary(pairing, libraryVersion + 1)) {
-              return { result };
+            if (await this.pushLibrary(pairing, libraryVersion + 1)) {
+              return { result, synced: true };
             }
           } catch (error) {
-            return { result, unsent: this.unsentReason(pairing, error) };
+            return {
+              result,
+              synced: false,
+              unsent: this.unsentReason(pairing, error),
+            };
           }
 
           if (attempt === ATTEMPTS) {
-            return { result, unsent: "failed" };
+            return { result, synced: false, unsent: "failed" };
           }
         }
       },
     );
   }
 
-  private unsentReason(pairing: string, error: unknown): Unsent | undefined {
-    logFailure("change not sent", error);
-    if (this.readState()?.pairing !== pairing) {
-      return;
-    }
-
-    return error instanceof PayloadTooLargeError ? "too-large" : "failed";
+  // Reads the library, then the positions, and keeps the newer side of each.
+  private async pull(pairing: string) {
+    await this.pullLibrary(pairing);
+    await this.pullProgress(pairing);
   }
 
-  private async update(pairing: string) {
-    await this.refreshLibrary(pairing);
-    try {
-      await this.refreshProgress(pairing);
-    } catch (error) {
-      logFailure("progress not synced", error);
-    }
-  }
-
-  private async refreshLibrary(pairing: string) {
+  private async pullLibrary(pairing: string) {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const { libraryVersion } = this.storedState(pairing);
-      const remote = await readPart(
+      const remote = await readDataset(
         "library",
         syncLibrarySchema,
         pairing,
@@ -338,7 +320,7 @@ export class LibrarySync {
       }
 
       // The online copy is absent (for example expired) or not newer: upload the local one again.
-      if (await this.sendLibrary(pairing, libraryVersion)) {
+      if (await this.pushLibrary(pairing, libraryVersion)) {
         return;
       }
     }
@@ -346,46 +328,51 @@ export class LibrarySync {
     throw new Error("The synced library kept changing");
   }
 
-  private async refreshProgress(pairing: string) {
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const { progressVersion } = this.storedState(pairing);
-      const remote = await readPart(
-        "progress",
-        syncProgressSchema,
-        pairing,
-        progressVersion,
-      );
-      // The browser may have been unlinked during the network read.
-      this.storedState(pairing);
+  // Positions are best effort: a failure is logged and does not fail the caller.
+  private async pullProgress(pairing: string) {
+    try {
+      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const { progressVersion } = this.storedState(pairing);
+        const remote = await readDataset(
+          "progress",
+          syncProgressSchema,
+          pairing,
+          progressVersion,
+        );
+        // The browser may have been unlinked during the network read.
+        this.storedState(pairing);
 
-      if (remote.status === "unchanged") {
-        return;
-      }
-
-      let version = progressVersion || 1;
-      if (remote.status === "found" && remote.version > progressVersion) {
-        this.library.setPositions(remote.value.positions);
-        // A newer online copy wins, once this browser has synced before.
-        if (progressVersion > 0) {
-          this.advance(pairing, { progressVersion: remote.version });
+        if (remote.status === "unchanged") {
           return;
         }
 
-        // Version 0 is the first sync after pairing: take the online positions, then upload the union with the local ones.
-        version = remote.version + 1;
+        let version = progressVersion || 1;
+        if (remote.status === "found" && remote.version > progressVersion) {
+          this.library.setPositions(remote.value.positions);
+          // A newer online copy wins, once this browser has synced before.
+          if (progressVersion > 0) {
+            this.advance(pairing, { progressVersion: remote.version });
+            return;
+          }
+
+          // Version 0 is the first sync after pairing: take the online positions, then upload the union with the local ones.
+          version = remote.version + 1;
+        }
+
+        // Upload the union at the first sync, or the local positions again when the online copy is absent (for example expired) or not newer.
+        if (await this.pushProgress(pairing, version)) {
+          return;
+        }
       }
 
-      // Upload the union at the first sync, or the local positions again when the online copy is absent (for example expired) or not newer.
-      if (await this.sendProgress(pairing, version)) {
-        return;
-      }
+      throw new Error("The synced progress kept changing");
+    } catch (error) {
+      logFailure("progress not synced", error);
     }
-
-    throw new Error("The synced progress kept changing");
   }
 
-  private async sendLibrary(pairing: string, version: number) {
-    const accepted = await writePart("library", pairing, version, {
+  private async pushLibrary(pairing: string, version: number) {
+    const accepted = await writeDataset("library", pairing, version, {
       v: 1,
       entries: this.localEntries(),
     });
@@ -396,24 +383,8 @@ export class LibrarySync {
     return accepted;
   }
 
-  private async sendProgress(pairing: string, version: number) {
-    const accepted = await writePart("progress", pairing, version, {
-      v: 1,
-      positions: this.localPositions(),
-    });
-    if (accepted) {
-      this.advance(pairing, { progressVersion: version });
-    }
-
-    return accepted;
-  }
-
-  private localEntries() {
-    return this.library.read().map(({ positionSeconds: _, ...entry }) => entry);
-  }
-
-  private localPositions() {
-    return Object.fromEntries(
+  private async pushProgress(pairing: string, version: number) {
+    const positions = Object.fromEntries(
       this.library
         .read()
         .flatMap(({ recap, positionSeconds }) =>
@@ -422,6 +393,28 @@ export class LibrarySync {
             : [[recap.video.id, positionSeconds]],
         ),
     );
+    const accepted = await writeDataset("progress", pairing, version, {
+      v: 1,
+      positions,
+    });
+    if (accepted) {
+      this.advance(pairing, { progressVersion: version });
+    }
+
+    return accepted;
+  }
+
+  private unsentReason(pairing: string, error: unknown): Unsent | undefined {
+    logFailure("change not sent", error);
+    if (this.readState()?.pairing !== pairing) {
+      return;
+    }
+
+    return error instanceof PayloadTooLargeError ? "too-large" : "failed";
+  }
+
+  private localEntries() {
+    return this.library.read().map(({ positionSeconds: _, ...entry }) => entry);
   }
 
   private readState() {
@@ -471,94 +464,6 @@ export class LibrarySync {
       listener();
     }
   }
-}
-
-function pairingKeys(pairing: string) {
-  const [pairingKey, encryptionKey] = pairing.split(".");
-  return { pairingKey, encryptionKey };
-}
-
-async function readPart<T>(
-  part: SyncDataset,
-  schema: z.ZodType<T>,
-  pairing: string,
-  version: number,
-) {
-  const { encryptionKey } = pairingKeys(pairing);
-  const response = await requestPart(part, pairing, {
-    headers: version ? { "If-None-Match": `"${version}"` } : {},
-  });
-  syncLog("read", { part, version, status: response.status });
-
-  if (response.status === 304) {
-    return { status: "unchanged" as const };
-  }
-
-  if (response.status === 204) {
-    return { status: "absent" as const };
-  }
-
-  if (response.status !== 200) {
-    throw new Error("Could not read the synced data");
-  }
-
-  const record = syncRecordSchema.parse(await response.json());
-  const value = schema.parse(
-    await decryptJson(record.data, encryptionKey, MAX_PLAINTEXT_BYTES),
-  );
-  return { status: "found" as const, version: record.version, value };
-}
-
-async function writePart(
-  part: SyncDataset,
-  pairing: string,
-  version: number,
-  value: unknown,
-) {
-  const { encryptionKey } = pairingKeys(pairing);
-  const data = await encryptJson(value, encryptionKey, MAX_PLAINTEXT_BYTES);
-  const body = JSON.stringify({ version, data });
-  if (body.length > SYNC_MAX_BODY_BYTES) {
-    throw new PayloadTooLargeError();
-  }
-
-  const response = await requestPart(part, pairing, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body,
-  });
-  syncLog("upload", {
-    part,
-    version,
-    bytes: body.length,
-    status: response.status,
-  });
-
-  if (response.status === 413) {
-    throw new PayloadTooLargeError();
-  }
-
-  if (response.status !== 204 && response.status !== 409) {
-    throw new Error("Could not send the synced data");
-  }
-
-  return response.status === 204;
-}
-
-function requestPart(
-  part: SyncDataset,
-  pairing: string,
-  init: RequestInit & { headers: Record<string, string> },
-) {
-  const { pairingKey } = pairingKeys(pairing);
-  return fetch(`${SYNC_PATH}/${part}`, {
-    ...init,
-    headers: { ...init.headers, Authorization: `Bearer ${pairingKey}` },
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
 }
 
 function logFailure(event: string, error: unknown) {

@@ -218,40 +218,93 @@ test.each(["creating", "joining"])(
     const pairing = how === "joining" ? await createGroup() : undefined;
     await useDevice("B");
     local().save({ recap: second });
-    service.beforeNext("PUT library", () => local().save({ recap: third }));
+    let saving: ReturnType<typeof librarySync.save> | undefined;
+    service.beforeNext("PUT library", () => {
+      saving = librarySync.save({ recap: third });
+    });
 
     expect(await librarySync.connect(pairing)).toBe("connected");
+    expect((await saving)?.result).toBe("saved");
 
     expect(localTitles()).toContain(third.video.title);
     expect(await onlineTitles()).toContain(third.video.title);
   },
 );
 
-test("a removal made while pairing is not undone by the pairing's own upload", async () => {
+test.each(["creating", "joining"])(
+  "a recap removed while %s a group stays removed",
+  async (how) => {
+    local().save({ recap: first });
+    const pairing = how === "joining" ? await createGroup() : undefined;
+    await useDevice("B");
+    local().save({ recap: second });
+    local().save({ recap: third });
+    let removing: ReturnType<typeof librarySync.remove> | undefined;
+    service.beforeNext("PUT library", () => {
+      removing = librarySync.remove(second.video.id);
+    });
+
+    expect(await librarySync.connect(pairing)).toBe("connected");
+    expect((await removing)?.synced).toBe(true);
+
+    const expected = (pairing ? [first, third] : [third])
+      .map((item) => item.video.title)
+      .sort();
+    expect(localTitles()).toEqual(expected);
+    expect(await onlineTitles()).toEqual(expected);
+  },
+);
+
+test.each(["creating", "joining"])(
+  "a position stored while %s a group is kept and reaches the online copy",
+  async (how) => {
+    local().save({ recap: first });
+    const pairing = how === "joining" ? await createGroup() : undefined;
+    await useDevice("B");
+    local().save({ recap: second });
+    service.beforeNext("PUT library", () =>
+      local().saveTime(second.video.id, 90),
+    );
+
+    expect(await librarySync.connect(pairing)).toBe("connected");
+
+    expect(positions()).toContain(90);
+    expect((await online("progress")).positions[second.video.id]).toBe(90);
+  },
+);
+
+test("a removal made from the page while pairing says what happened after the wait", async () => {
   local().save({ recap: first });
-  local().save({ recap: second });
-  service.beforeNext("PUT library", () => local().remove(second.video.id));
+  open(source.url);
+  await options();
+  const release = service.hold();
+  const connecting = librarySync.connect();
+  await waitFor(() => expect(service.requests).toContain("PUT library"));
 
-  await createGroup();
+  await clickWhenEnabled("Remove from saved");
+  release();
 
-  expect(localTitles()).toEqual([first.video.title]);
-  expect(await onlineTitles()).toEqual([first.video.title]);
+  expect(await connecting).toBe("connected");
+  await screen.findByText(/Removed from your synced library/);
+  expect(localTitles()).toEqual([]);
+  expect(await onlineTitles()).toEqual([]);
 });
 
-test("pairing that never finds the library unchanged leaves the browser unconnected", async () => {
-  let saves = 0;
-  const saveAgain = () => {
-    local().save({
-      recap: withVideo(`video-${saves++}`.padEnd(11, "x"), "New"),
-    });
-    service.beforeNext("PUT library", saveAgain);
+test("pairing that is always rejected leaves the browser unconnected", async () => {
+  const pairing = await createGroup();
+  await useDevice("B");
+  local().save({ recap: second });
+  const before = localStorage.getItem(LIBRARY_KEY);
+  const reject = () => {
+    service.bump("library");
+    service.beforeNext("PUT library", reject);
   };
-  service.beforeNext("PUT library", saveAgain);
+  service.beforeNext("PUT library", reject);
 
-  expect(await librarySync.connect()).toBe("failed");
+  expect(await librarySync.connect(pairing)).toBe("failed");
 
   expect(localStorage.getItem(STATE_KEY)).toBeNull();
-  expect(entries()).toHaveLength(saves);
+  expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
 });
 
 test("saving and removing from a stale browser keep the other browser's changes", async () => {
@@ -285,7 +338,10 @@ test("a simultaneous write is downloaded and the action applied again", async ()
   });
   stubUnlocked();
 
-  expect(await librarySync.save({ recap: first })).toEqual({ result: "saved" });
+  expect(await librarySync.save({ recap: first })).toEqual({
+    result: "saved",
+    synced: true,
+  });
   expect(entries()).toHaveLength(2);
   expect(await onlineTitles()).toEqual(
     [first.video.title, second.video.title].sort(),
@@ -303,6 +359,7 @@ test("after three repeats the action stays on this device and is reported as not
 
   expect(await librarySync.save({ recap: first })).toEqual({
     result: "saved",
+    synced: false,
     unsent: "failed",
   });
   expect(
@@ -317,7 +374,11 @@ test("a recap added before a conflict is reported as saved, not kept, if the nex
     service.goOffline();
   });
   const outcome = await librarySync.save({ recap: first });
-  expect(outcome).toEqual({ result: "saved", unsent: "failed" });
+  expect(outcome).toEqual({
+    result: "saved",
+    synced: false,
+    unsent: "failed",
+  });
 });
 
 test("two tabs of one browser saving at once both reach the online library", async () => {
@@ -775,10 +836,10 @@ function stubUnlocked() {
   });
 }
 
-async function online(part: "library" | "progress") {
+async function online(dataset: "library" | "progress") {
   const [, key] = state().pairing.split(".");
   return (await decryptJson(
-    service.object(part)!.data,
+    service.object(dataset)!.data,
     key,
     8 * 1024 * 1024,
   )) as { entries: WebRecap[]; positions: Record<string, number> };

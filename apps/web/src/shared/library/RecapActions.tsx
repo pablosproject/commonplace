@@ -19,6 +19,7 @@ import {
   SYNCED_STORAGE_NOTICE,
   type WebRecap,
 } from "./storage";
+import { librarySyncEnabled } from "./sync";
 import { librarySync, useLibrary, useLibrarySync } from "./useLibrary";
 
 const UNSENT_SAVE = {
@@ -83,7 +84,7 @@ export function RecapActions({
     setError("");
     setBusy(true);
     try {
-      const { result, unsent } = connected
+      const { result, unsent } = librarySyncEnabled
         ? await librarySync.save(input, replace)
         : { result: actions.save(input, replace), unsent: undefined };
       if (result === "replacement-required") {
@@ -122,8 +123,9 @@ export function RecapActions({
     setBusy(true);
     try {
       let unsent;
-      if (connected) {
-        ({ unsent } = await librarySync.remove(recap.video.id));
+      let synced = false;
+      if (librarySyncEnabled) {
+        ({ unsent, synced } = await librarySync.remove(recap.video.id));
         if (!wrapperRef.current) {
           return;
         }
@@ -140,7 +142,7 @@ export function RecapActions({
         setNotice(UNSENT_REMOVAL[unsent]);
       } else {
         setNotice(
-          connected
+          synced
             ? "Removed from your synced library. Links have not been invalidated."
             : "Removed from this browser. Links have not been invalidated.",
         );
