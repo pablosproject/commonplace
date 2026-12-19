@@ -19,42 +19,48 @@ export function generateEncryptionKey() {
 }
 
 // value → JSON → deflate-raw → AES-256-GCM → [12-byte IV | ciphertext + 16-byte tag] → base64url
-// The IV is random for every encryption.
 export async function encryptJson(
   value: unknown,
   key: string,
   maxBytes?: number,
 ) {
+  // A fresh random IV for every encryption: reusing one with the same key breaks AES-GCM.
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+  // Compress before encrypting, since encrypted data no longer compresses (the key is imported meanwhile).
   const [cryptoKey, compressed] = await Promise.all([
     importKey(key, "encrypt"),
     deflateJson(value, maxBytes),
   ]);
+  // Encrypt with AES-256-GCM, which also appends a tag that detects altered data or a wrong key.
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     cryptoKey,
     compressed,
   );
 
+  // Prepend the IV, which the reader needs and which is not secret.
   const data = new Uint8Array(IV_BYTES + ciphertext.byteLength);
   data.set(iv);
   data.set(new Uint8Array(ciphertext), IV_BYTES);
+  // Encode as URL-safe text so it fits in JSON and links.
   return toBase64Url(data);
 }
 
 // base64url → [IV | ciphertext + tag] → AES-256-GCM → inflate-raw → JSON → value
-// A wrong key or altered data is rejected: the authentication tag does not match.
 export async function decryptJson(
   data: string,
   key: string,
   maxBytes?: number,
 ) {
+  // Decode the text back into bytes.
   const bytes = fromBase64Url(data);
+  // Split off the IV and decrypt; a wrong key or altered data fails the tag check and throws.
   const plaintext = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: bytes.subarray(0, IV_BYTES) },
     await importKey(key, "decrypt"),
     bytes.subarray(IV_BYTES),
   );
+  // Decompress and parse the JSON.
   return inflateJson(new Uint8Array(plaintext), maxBytes);
 }
 
