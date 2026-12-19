@@ -106,6 +106,7 @@ async function writeNewer(
       return false;
     }
 
+    // The ETag condition covers the gap between the version check and the write.
     const written = await bucket.put(key, data, {
       customMetadata: { version: String(version) },
       onlyIf: current

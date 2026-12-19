@@ -122,7 +122,7 @@ export class LibrarySync {
       return;
     }
 
-    // Stored before queueing, so a refresh in progress does not move the player back to an older minute.
+    // Stored before waiting for the lock, so when a refresh in progress ends the player does not go back to this device's previous minute.
     try {
       this.library.setPositions({ [videoId]: positionSeconds });
     } catch (error) {
@@ -288,7 +288,6 @@ export class LibrarySync {
             return { result, unsent: this.unsentReason(pairing, error) };
           }
 
-          // After the last attempt, give up and return the change as unsent.
           if (attempt === ATTEMPTS) {
             return { result, unsent: "failed" };
           }
@@ -376,7 +375,7 @@ export class LibrarySync {
         version = remote.version + 1;
       }
 
-      // The online copy is absent (for example expired) or not newer: upload the local positions again.
+      // Upload the union at the first sync, or the local positions again when the online copy is absent (for example expired) or not newer.
       if (await this.sendProgress(pairing, version)) {
         return;
       }

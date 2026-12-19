@@ -11,6 +11,7 @@ import "./App.css";
 
 export function App() {
   const { pathname } = useLocation();
+  // Starts before the first paint, so a recap not yet on this device shows as loading instead of missing.
   useLayoutEffect(() => {
     void librarySync.refresh();
   }, [pathname]);

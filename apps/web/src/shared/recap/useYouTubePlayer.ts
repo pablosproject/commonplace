@@ -156,6 +156,7 @@ export function useYouTubePlayer({
     }
 
     function isReportDue() {
+      // Wait for a check without another jump, so a run of jumps sends only the last position.
       if (jumpedAt !== undefined) {
         return jumpedAt !== checkedAt;
       }
@@ -249,6 +250,7 @@ export function useYouTubePlayer({
             followSyncedPosition();
           },
           onStateChange: ({ data }) => {
+            // Checked before the new state is stored, or a pause on waking would hide the suspension.
             checkPlayback();
             playerState = data;
             if (data === PLAYING) {
@@ -262,6 +264,7 @@ export function useYouTubePlayer({
               requestedSeekRef.current = null;
             }
 
+            // A timepoint can be clicked while a synced position is still being cued: repeat that seek once the cue is ready.
             if (
               data === CUED &&
               playbackSyncRef.current &&

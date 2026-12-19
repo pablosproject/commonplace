@@ -195,6 +195,7 @@ export class LibraryStorage {
     );
   }
 
+  // The library and the playback positions sync separately: each recap that stays keeps its local position.
   replaceEntries(entries: Omit<SavedRecap, "positionSeconds">[]) {
     this.read();
     const next = new Map(
