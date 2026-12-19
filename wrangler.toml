@@ -32,8 +32,20 @@ namespace_id = "1002"
 limit = 30
 period = 60
 
-# Local development (`npm run dev:worker`): same bindings, relaxed rate limits.
+# Local development (`npm run dev:worker`): Vite serves the app; Wrangler serves the API.
 [env.dev]
+
+[env.dev.assets]
+directory = "apps/web/public"
+binding = "ASSETS"
+
+[[env.dev.durable_objects.bindings]]
+name = "LIBRARY_SYNC"
+class_name = "SyncGroup"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncGroup"]
 
 [[env.dev.kv_namespaces]]
 binding = "SHORT_LINKS"
@@ -53,4 +65,12 @@ namespace_id = "1002"
 
 [env.dev.ratelimits.simple]
 limit = 1000
+period = 60
+
+[[env.dev.ratelimits]]
+name = "SYNC_WRITE_LIMITER"
+namespace_id = "1003"
+
+[env.dev.ratelimits.simple]
+limit = 20
 period = 60

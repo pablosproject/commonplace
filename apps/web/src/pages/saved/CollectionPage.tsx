@@ -1,11 +1,11 @@
 import { styled } from "@linaria/react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { ErrorNotice } from "../../shared/library/Library.styles";
-import { LOCAL_STORAGE_NOTICE } from "../../shared/library/storage";
 import { useLibrary } from "../../shared/library/useLibrary";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
 import { TopBar } from "../../shared/ui/TopBar";
+import { SyncControls } from "./SyncControls";
 import {
   Count,
   Empty,
@@ -14,7 +14,6 @@ import {
   EntryText,
   Heading,
   LibraryMain,
-  LocalNotice,
   Meta,
   Progress,
   Takeaway,
@@ -26,6 +25,7 @@ import {
 export function CollectionPage() {
   const { entries, error } = useLibrary();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { state: notice } = useLocation();
   const view = searchParams.get("view") === "grid" ? "grid" : "list";
 
   return (
@@ -68,6 +68,7 @@ export function CollectionPage() {
             </ViewButton>
           </ViewSwitch>
         </Heading>
+        {typeof notice === "string" ? <p role="status">{notice}</p> : null}
         {error ? (
           <ErrorNotice role="alert">{error}</ErrorNotice>
         ) : !entries.length ? (
@@ -127,10 +128,7 @@ export function CollectionPage() {
             })}
           </Entries>
         )}
-        <LocalNotice>
-          <summary>Only in this browser · not synced</summary>
-          <p>{LOCAL_STORAGE_NOTICE}</p>
-        </LocalNotice>
+        <SyncControls />
       </LibraryMain>
     </Page>
   );

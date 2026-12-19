@@ -35,7 +35,7 @@ import {
   WatchLink,
 } from "./RecapView.styles";
 import { buildChapters, collectTimepoints, findActiveTime } from "./timepoints";
-import type { Recap, SeekRequest } from "./types";
+import type { PlaybackSync, Recap, SeekRequest } from "./types";
 import { useFollowActivePoint } from "./useFollowActivePoint";
 import { useNotesResize } from "./useNotesResize";
 
@@ -48,6 +48,7 @@ type RecapViewProps = {
   recap: Recap;
   savedRecap?: SavedRecap;
   onPlaybackTime?: (seconds: number) => void;
+  playbackSync?: PlaybackSync;
 };
 
 export function RecapView({
@@ -57,6 +58,7 @@ export function RecapView({
   recap,
   savedRecap,
   onPlaybackTime,
+  playbackSync,
 }: RecapViewProps) {
   const initialStartAt = useRef(savedRecap?.positionSeconds ?? 0);
   const [playbackSeconds, setPlaybackSeconds] = useState(
@@ -178,6 +180,7 @@ export function RecapView({
           <RecapPlayer
             allowFloating={layout === "reader"}
             isFloating={isPlayerFloating}
+            playbackSync={playbackSync}
             seekRequest={seekRequest}
             startAtSeconds={initialStartAt.current}
             title={title}

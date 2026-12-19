@@ -1,0 +1,21 @@
+name = "commonplace-expiry-test"
+main = "expiryWorker.ts"
+compatibility_date = "2026-11-01"
+
+[[durable_objects.bindings]]
+name = "LIBRARY_SYNC"
+class_name = "SyncGroup"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncGroup"]
+
+[[ratelimits]]
+name = "READ_LIMITER"
+namespace_id = "1002"
+simple = { limit = 1000, period = 60 }
+
+[[ratelimits]]
+name = "SYNC_WRITE_LIMITER"
+namespace_id = "1003"
+simple = { limit = 1000, period = 60 }
