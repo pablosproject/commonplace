@@ -36,9 +36,8 @@ const syncProgressSchema = z.strictObject({
 });
 
 type SyncState = z.infer<typeof stateSchema>;
-type Unsent = "failed" | "too-large";
 // Where a change ended up: only on this device, in the online copy, or kept local because the upload failed.
-export type SyncOutcome = "local" | "synced" | Unsent;
+export type SyncOutcome = "local" | "synced" | "failed" | "too-large";
 
 export const librarySyncEnabled = import.meta.env.VITE_LIBRARY_SYNC === "1";
 
@@ -92,8 +91,7 @@ export class LibrarySync {
   }
 
   save(input: WebRecap, replace = false) {
-    let added = false;
-    return this.change((refreshed) => {
+    return this.change(() => {
       const existing = this.library
         .read()
         .find((entry) => entry.recap.video.id === input.recap.video.id);
@@ -103,12 +101,10 @@ export class LibrarySync {
         existing &&
         sameRecap(existing.recap, input.recap)
       ) {
-        return added && !refreshed ? "saved" : "kept";
+        return "kept";
       }
 
-      const result = this.library.save(input, replace);
-      added ||= !existing;
-      return result;
+      return this.library.save(input, replace);
     });
   }
 
@@ -186,105 +182,91 @@ export class LibrarySync {
       invitation ?? `${generateEncryptionKey()}.${generateEncryptionKey()}`;
     pairingSchema.parse(pairing);
 
-    // A new group starts from an empty online library; an invitation must find an existing one.
-    let online: z.infer<typeof syncLibrarySchema>["entries"] | undefined =
-      invitation === undefined ? [] : undefined;
-    let libraryVersion = 0;
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      // Read the online library; none means the invitation has no group (never created or expired).
-      if (!online) {
-        const remote = await readDataset(
-          "library",
-          syncLibrarySchema,
-          pairing,
-          0,
-        );
-        if (remote.status !== "found") {
-          return "group-absent";
-        }
-
-        online = remote.value.entries;
-        libraryVersion = remote.version;
+    // A new group starts empty; an invitation must find an online library (absent if never created or expired).
+    let online: z.infer<typeof syncLibrarySchema>["entries"] = [];
+    let onlineVersion = 0;
+    if (invitation !== undefined) {
+      const remote = await readDataset(
+        "library",
+        syncLibrarySchema,
+        pairing,
+        0,
+      );
+      if (remote.status !== "found") {
+        return "group-absent";
       }
 
-      // Merge by video: the online entry wins over the local one.
-      const merged = [
-        ...new Map(
-          [...this.localEntries(), ...online].map((entry) => [
-            entry.recap.video.id,
-            entry,
-          ]),
-        ).values(),
-      ];
-
-      // Upload the union; a rejection means another device wrote first, so read again and retry.
-      libraryVersion++;
-      const accepted = await writeDataset("library", pairing, libraryVersion, {
-        v: 1,
-        entries: merged,
-      });
-      if (!accepted) {
-        online = undefined;
-        continue;
-      }
-
-      // Store the state first, then replace the entries; undo the state if that fails.
-      this.writeState({ pairing, libraryVersion, progressVersion: 0 });
-      try {
-        this.library.replaceEntries(merged);
-      } catch (error) {
-        this.disconnect();
-        throw error;
-      }
-
-      await this.pullProgress(pairing);
-      return "connected";
+      online = remote.value.entries;
+      onlineVersion = remote.version;
     }
 
-    return "failed";
+    // Merge by video: the online entry wins over the local one.
+    const merged = [
+      ...new Map(
+        [...this.localEntries(), ...online].map((entry) => [
+          entry.recap.video.id,
+          entry,
+        ]),
+      ).values(),
+    ];
+
+    // Upload the union; if another device wrote first, the user can try the same link again.
+    const libraryVersion = onlineVersion + 1;
+    const accepted = await writeDataset("library", pairing, libraryVersion, {
+      v: 1,
+      entries: merged,
+    });
+    if (!accepted) {
+      return "failed";
+    }
+
+    // Store the union, then connect this browser and merge the positions.
+    this.library.replaceEntries(merged);
+    this.writeState({ pairing, libraryVersion, progressVersion: 0 });
+    await this.pullProgress(pairing);
+    return "connected";
   }
 
-  // Applies a change of the library under the lock: refresh, apply locally, upload, and refresh again if another device wrote first.
-  private change<T>(apply: (refreshed: boolean) => T) {
+  private change<T>(apply: () => T) {
     return navigator.locks.request(
       LOCK_NAME,
       async (): Promise<{ result: T; outcome: SyncOutcome }> => {
-        // Without a pairing the change only applies locally.
+        // Apply the change locally; without a pairing that is all.
+        let result = apply();
         const pairing = this.readState()?.pairing;
         if (!pairing) {
-          return { result: apply(false), outcome: "local" };
+          return { result, outcome: "local" };
         }
 
-        for (let attempt = 1; ; attempt++) {
-          // Get the latest online copy; if that fails, the change stays local and is returned as unsent.
-          let unsent: Unsent | undefined;
-          try {
-            await this.pull(pairing);
-          } catch (error) {
-            unsent = this.unsentReason(pairing, error);
+        for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+          // A replacement waits for the user's confirmation.
+          if (result === "replacement-required") {
+            return { result, outcome: "local" };
           }
 
-          // Apply the change locally; a replacement waits for the user's confirmation.
-          const result = apply(!unsent);
-          if (result === "replacement-required" || unsent) {
-            return { result, outcome: unsent ?? "local" };
-          }
-
-          // Send it as the next version; a rejection means another device wrote first.
           try {
+            // Send the library as the next version.
             const { libraryVersion } = this.storedState(pairing);
             if (await this.pushLibrary(pairing, libraryVersion + 1)) {
               return { result, outcome: "synced" };
             }
+
+            // Another device wrote first: take its newer online copy.
+            await this.pullLibrary(pairing);
           } catch (error) {
-            const unsent = this.unsentReason(pairing, error);
-            return { result, outcome: unsent ?? "local" };
+            logFailure("change not sent", error);
+            return {
+              result,
+              outcome:
+                error instanceof PayloadTooLargeError ? "too-large" : "failed",
+            };
           }
 
-          if (attempt === ATTEMPTS) {
-            return { result, outcome: "failed" };
-          }
+          // Apply the change to that copy, even if there are no uploads left.
+          result = apply();
         }
+
+        return { result, outcome: "failed" };
       },
     );
   }
@@ -296,75 +278,57 @@ export class LibrarySync {
   }
 
   private async pullLibrary(pairing: string) {
-    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-      const { libraryVersion } = this.storedState(pairing);
-      const remote = await readDataset(
-        "library",
-        syncLibrarySchema,
-        pairing,
-        libraryVersion,
-      );
-      // The browser may have been unlinked during the network read.
-      this.storedState(pairing);
-
-      if (remote.status === "unchanged") {
-        return;
-      }
-
-      // A newer online copy wins: it replaces the local library.
-      if (remote.status === "found" && remote.version > libraryVersion) {
-        this.library.replaceEntries(remote.value.entries);
-        this.advance(pairing, { libraryVersion: remote.version });
-        return;
-      }
-
-      // The online copy is absent (for example expired) or not newer: upload the local one again.
-      if (await this.pushLibrary(pairing, libraryVersion)) {
-        return;
-      }
+    const { libraryVersion } = this.storedState(pairing);
+    const remote = await readDataset(
+      "library",
+      syncLibrarySchema,
+      pairing,
+      libraryVersion,
+    );
+    if (remote.status === "unchanged") {
+      return;
     }
 
-    throw new Error("The synced library kept changing");
+    // A newer online copy wins: it replaces the local library.
+    if (remote.status === "found" && remote.version > libraryVersion) {
+      this.library.replaceEntries(remote.value.entries);
+      this.advance(pairing, { libraryVersion: remote.version });
+      return;
+    }
+
+    // The online copy is absent (for example expired) or not newer: upload the local one again.
+    await this.pushLibrary(pairing, libraryVersion);
   }
 
   // Positions are best effort: a failure is logged and does not fail the caller.
   private async pullProgress(pairing: string) {
     try {
-      for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-        const { progressVersion } = this.storedState(pairing);
-        const remote = await readDataset(
-          "progress",
-          syncProgressSchema,
-          pairing,
-          progressVersion,
-        );
-        // The browser may have been unlinked during the network read.
-        this.storedState(pairing);
-
-        if (remote.status === "unchanged") {
-          return;
-        }
-
-        let version = progressVersion || 1;
-        if (remote.status === "found" && remote.version > progressVersion) {
-          this.library.setPositions(remote.value.positions);
-          // A newer online copy wins, once this browser has synced before.
-          if (progressVersion > 0) {
-            this.advance(pairing, { progressVersion: remote.version });
-            return;
-          }
-
-          // Version 0 is the first sync after pairing: take the online positions, then upload the union with the local ones.
-          version = remote.version + 1;
-        }
-
-        // Upload the union at the first sync, or the local positions again when the online copy is absent (for example expired) or not newer.
-        if (await this.pushProgress(pairing, version)) {
-          return;
-        }
+      const { progressVersion } = this.storedState(pairing);
+      const remote = await readDataset(
+        "progress",
+        syncProgressSchema,
+        pairing,
+        progressVersion,
+      );
+      if (remote.status === "unchanged") {
+        return;
       }
 
-      throw new Error("The synced progress kept changing");
+      let version = progressVersion || 1;
+      if (remote.status === "found" && remote.version > progressVersion) {
+        this.library.setPositions(remote.value.positions);
+        // A newer online copy wins, once this browser has synced before.
+        if (progressVersion > 0) {
+          this.advance(pairing, { progressVersion: remote.version });
+          return;
+        }
+
+        // Version 0 is the first sync after pairing: take the online positions, then upload the union with the local ones.
+        version = remote.version + 1;
+      }
+
+      // Upload the union at the first sync, or the local positions again when the online copy is absent (for example expired) or not newer.
+      await this.pushProgress(pairing, version);
     } catch (error) {
       logFailure("progress not synced", error);
     }
@@ -401,15 +365,6 @@ export class LibrarySync {
     }
 
     return accepted;
-  }
-
-  private unsentReason(pairing: string, error: unknown): Unsent | undefined {
-    logFailure("change not sent", error);
-    if (this.readState()?.pairing !== pairing) {
-      return;
-    }
-
-    return error instanceof PayloadTooLargeError ? "too-large" : "failed";
   }
 
   private localEntries() {

@@ -154,19 +154,6 @@ test("joining an absent or expired group fails without writing anything, and wor
   expect(entries()).toHaveLength(2);
 });
 
-test("a group that disappears while joining is not recreated", async () => {
-  const pairing = await createGroup();
-
-  await useDevice("B");
-  service.beforeNext("PUT library", () => {
-    service.bump("library");
-    service.beforeNext("GET library", () => service.expire("library"));
-  });
-
-  expect(await librarySync.connect(pairing)).toBe("group-absent");
-  expect(localStorage.getItem(STATE_KEY)).toBeNull();
-});
-
 test("an unreachable service leaves the browser unconnected, and the same link can be retried", async () => {
   local().save({ recap: first });
   const pairing = await createGroup();
@@ -178,7 +165,7 @@ test("an unreachable service leaves the browser unconnected, and the same link c
   open(`/saved#sync=${pairing}`);
   await clickWhenEnabled("Connect this browser");
   expect((await screen.findByRole("alert")).textContent).toBe(
-    "Could not connect. Your recaps have not changed. Try again.",
+    "Could not connect. Try again.",
   );
   expect(localStorage.getItem(STATE_KEY)).toBeNull();
   expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
@@ -351,21 +338,20 @@ test("saving again a kept recap whose management access is from an earlier versi
   expect(screen.queryByRole("button", { name: "Copy reader link" })).toBeNull();
 });
 
-test("pairing that is always rejected leaves the browser unconnected", async () => {
+test("a pairing conflict leaves the browser unconnected until the user retries", async () => {
   const pairing = await createGroup();
   await useDevice("B");
   local().save({ recap: second });
   const before = localStorage.getItem(LIBRARY_KEY);
-  const reject = () => {
-    service.bump("library");
-    service.beforeNext("PUT library", reject);
-  };
-  service.beforeNext("PUT library", reject);
+  service.requests.length = 0;
+  service.beforeNext("PUT library", () => service.bump("library"));
 
   expect(await librarySync.connect(pairing)).toBe("failed");
-
+  expect(service.requests).toEqual(["GET library", "PUT library"]);
   expect(localStorage.getItem(STATE_KEY)).toBeNull();
   expect(localStorage.getItem(LIBRARY_KEY)).toBe(before);
+
+  await join(pairing);
 });
 
 test("saving and removing from a stale browser keep the other browser's changes", async () => {
@@ -376,11 +362,23 @@ test("saving and removing from a stale browser keep the other browser's changes"
   await librarySync.save({ recap: second });
 
   await useDevice("A");
+  service.requests.length = 0;
   await librarySync.save({ recap: third });
+  expect(service.requests).toEqual([
+    "PUT library",
+    "GET library",
+    "PUT library",
+  ]);
   expect(entries()).toHaveLength(3);
 
   await useDevice("B");
+  service.requests.length = 0;
   await librarySync.remove(first.video.id);
+  expect(service.requests).toEqual([
+    "PUT library",
+    "GET library",
+    "PUT library",
+  ]);
   await useDevice("A");
   await refresh();
   expect(localTitles()).toEqual([second.video.title, third.video.title]);
@@ -427,7 +425,7 @@ test("after three repeats the action stays on this device and is reported as not
   ).toHaveLength(4);
 });
 
-test("a recap added before a conflict is reported as saved, not kept, if the next refresh fails", async () => {
+test("a recap stays saved locally if the conflict read fails", async () => {
   await createGroup();
   service.beforeNext("PUT library", () => {
     service.bump("library");
@@ -438,6 +436,23 @@ test("a recap added before a conflict is reported as saved, not kept, if the nex
     result: "saved",
     outcome: "failed",
   });
+  expect(localTitles()).toEqual([first.video.title]);
+});
+
+test("a storage error while reapplying a save is not reported as saved", async () => {
+  await createGroup();
+  const storage = local();
+  const sync = new LibrarySync(storage);
+  const save = vi.spyOn(storage, "save");
+  service.beforeNext("PUT library", () => {
+    service.bump("library");
+    save.mockImplementationOnce(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+  });
+
+  await expect(sync.save({ recap: first })).rejects.toThrow("Full");
+  expect(localTitles()).toEqual([]);
 });
 
 test("two tabs of one browser saving at once both reach the online library", async () => {
@@ -767,25 +782,6 @@ test("unlinking keeps the recaps, stops requests and leaves the others connected
   await useDevice("A");
   await refresh();
   expect(state().pairing).toBe(pairing);
-});
-
-test("unlinking during a refresh leaves the library as it was", async () => {
-  const pairing = await createGroup();
-  await useDevice("B");
-  await join(pairing);
-  await useDevice("A");
-  await librarySync.save({ recap: first });
-
-  await useDevice("B");
-  const release = service.hold();
-  const refreshing = librarySync.refresh();
-  await waitFor(() => expect(service.requests.at(-1)).toBe("GET library"));
-  librarySync.disconnect();
-  release();
-  await refreshing;
-
-  expect(entries()).toEqual([]);
-  expect(localStorage.getItem(STATE_KEY)).toBeNull();
 });
 
 test("opening a video that is only online shows that it is loading, then the recap", async () => {

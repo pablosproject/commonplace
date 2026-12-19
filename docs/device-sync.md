@@ -1,6 +1,6 @@
 # Device sync
 
-Device sync lets one person move between phone, desktop and tablet: the same saved recaps, and each video resumes where it was left. There are no accounts. It is opt-in, and it is **best effort**, not a multiplayer system and not a backup: each online copy has a version, the first write wins, and a browser that arrives late updates itself and applies its action again. The devices don't need to be online at the same time.
+Device sync lets one person move between phone, desktop and tablet: the same saved recaps, and each video resumes where it was left. There are no accounts. It is opt-in, and it is **best effort**, not a multiplayer system and not a backup: each online copy has a version, the first write wins, and a browser whose save or removal is rejected takes the newer library and applies its action again. The devices don't need to be online at the same time.
 
 This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It exists only in builds with `VITE_LIBRARY_SYNC=1` and needs the Worker's `LIBRARY_SYNC` Durable Object binding; `npm run dev:worker` has both.
 
@@ -18,7 +18,8 @@ The **pairing link** is `/saved#sync=<pairingKey>.<encryptionKey>`. Every connec
 - **Creating a group** uploads the local library.
 - **Joining** merges the local library with the online one. Each local recap is an [add](#save-and-remove): for a video on both sides, the whole online copy wins, management access included.
 - **Joining fails if the group has no online library** (never created, or expired). Open Commonplace on a connected device first, then use the same link again.
-- **A failed pairing changes nothing:** the browser stays unconnected, with its recaps as they were.
+- **If another device writes first**, pairing fails and the user can try the same invitation again.
+- **A failed pairing leaves the browser unconnected.** If the merged recaps were stored but saving the pairing failed, the merged recaps stay on the device.
 
 **Unlinking** forgets the pairing and keeps the local library. It does not revoke the link or affect other browsers. To leave an exposed link behind, unlink every browser and create a new group. A connected browser must be unlinked before it can join another group.
 
@@ -69,7 +70,7 @@ On the Workers Free plan, when a [free quota](https://developers.cloudflare.com/
 
 ### Refresh
 
-A connected browser refreshes when the app opens, when the page changes, when the user returns to the tab, and before a save or remove. It reads `library` first, then `progress`, and compares the online version with its own:
+A connected browser refreshes when the app opens, when the page changes, and when the user returns to the tab. It reads `library` first, then `progress`, and compares the online version with its own:
 
 | Online          | Action                          |
 | --------------- | ------------------------------- |
@@ -77,13 +78,13 @@ A connected browser refreshes when the app opens, when the page changes, when th
 | equal           | nothing                         |
 | lower or absent | upload mine                     |
 
-Local versions move only with an accepted upload or a download. On the first sync of positions, online and local ones are merged (the online one wins) and uploaded.
+Local versions move only with an accepted upload or a download. If a refresh upload is rejected, the next refresh reconciles the copies. On the first sync of positions, online and local ones are merged (the online one wins) and uploaded.
 
 `/saved/:videoId` waits for the refresh only when the recap is not on the device yet. Other pages don't wait. There is no push from the server.
 
 ### Save and Remove
 
-The browser refreshes, applies the action locally, then uploads with version + 1. If another device wrote first (`409`), it repeats, at most 3 times. Recaps are compared by video id:
+The browser applies the action locally, then uploads with version + 1. Only if the upload gets a `409` does it refresh the library, reapply the action, and retry the upload, up to 3 retries. Recaps are compared by video id:
 
 | Action                         | Video online          | Video not online |
 | ------------------------------ | --------------------- | ---------------- |
