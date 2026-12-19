@@ -2,7 +2,7 @@
 
 Device sync lets one person move between phone, desktop and tablet: the same saved recaps, and each video resumes where it was left. There are no accounts. It is opt-in, and it is **best effort**, not a multiplayer system and not a backup: each online copy has a version, the first write wins, and a browser that arrives late updates itself and applies its action again. The devices don't need to be online at the same time.
 
-This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It is disabled unless [enabled](#enabling-sync).
+This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It exists only in builds with `VITE_LIBRARY_SYNC=1` and needs the Worker's `LIBRARY_SYNC` R2 binding; `npm run dev:worker` has both.
 
 ## Pairing
 
@@ -120,15 +120,6 @@ Over the limit, the save stays on this device and is not sent, and the app says 
 ## Expiry
 
 The online copy is deleted 30 days after its last write, by an R2 lifecycle rule. Reads don't extend it, and the two parts expire separately. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
-
-## Enabling sync
-
-`npm run dev:worker` enables sync with a local bucket. Production needs all of these:
-
-1. Create the bucket: `npx wrangler r2 bucket create <bucket>`.
-2. Add the expiry rule, which `wrangler.toml` cannot declare: `npx wrangler r2 bucket lifecycle add <bucket> expire-sync v1/ --expire-days 30`. R2 usually deletes an object within 24 hours after it expires.
-3. Bind the bucket as `LIBRARY_SYNC` at the top level of `wrangler.toml` (today only `env.dev` has it). Without the binding, the API answers `404`.
-4. Set `VITE_LIBRARY_SYNC=1` on the web build step of the deploy job in `.github/workflows/ci.yml`. Without it, the app shows no sync controls and sends no sync requests.
 
 ## Debugging
 
