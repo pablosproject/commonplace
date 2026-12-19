@@ -3,6 +3,8 @@ import type { PlaybackSync, SeekRequest } from "./types";
 
 const ACTIVE_SYNC_INTERVAL_MS = 500;
 const PROGRESS_INTERVAL_MS = 30_000;
+const JUMP_TOLERANCE_MS = 2_000;
+const MAX_PLAYBACK_RATE = 2;
 const SUSPENSION_GAP_MS = 10_000;
 const RESUMED_AFTER_SECONDS = 5;
 const UNSTARTED = -1;
@@ -78,6 +80,7 @@ export function useYouTubePlayer({
     let publishedSeconds: number | undefined;
     let reportedSecond = Math.floor(startAtSeconds);
     let reportedAt: number | undefined;
+    let jumpedAt: number | undefined;
     let checkedAt = Date.now();
     let checkedSeconds = 0;
     let wokeAtSeconds: number | undefined;
@@ -91,7 +94,7 @@ export function useYouTubePlayer({
     }
 
     // A page woken from a suspension still holds its old minute, which another device may have passed.
-    function checkSuspension() {
+    function checkPlayback() {
       const now = Date.now();
       const seconds = currentTime() ?? checkedSeconds;
       const elapsed = now - checkedAt;
@@ -105,14 +108,26 @@ export function useYouTubePlayer({
         }
 
         hasPlayed = false;
+        jumpedAt = undefined;
         reportedAt = undefined;
         wokeAtSeconds = seconds;
-      } else if (
+        return;
+      }
+
+      if (
         wokeAtSeconds !== undefined &&
         playerState === PLAYING &&
         seconds - wokeAtSeconds > RESUMED_AFTER_SECONDS
       ) {
         startReporting();
+      }
+
+      if (
+        hasPlayed &&
+        (played < -JUMP_TOLERANCE_MS ||
+          played > elapsed * MAX_PLAYBACK_RATE + JUMP_TOLERANCE_MS)
+      ) {
+        jumpedAt = now;
       }
     }
 
@@ -140,7 +155,19 @@ export function useYouTubePlayer({
       onPlaybackTime(seconds);
     }
 
+    function isReportDue() {
+      if (jumpedAt !== undefined) {
+        return jumpedAt !== checkedAt;
+      }
+
+      return (
+        reportedAt !== undefined &&
+        performance.now() - reportedAt >= PROGRESS_INTERVAL_MS
+      );
+    }
+
     function reportPosition() {
+      jumpedAt = undefined;
       const sync = playbackSyncRef.current;
       const seconds = currentTime();
       if (
@@ -178,6 +205,7 @@ export function useYouTubePlayer({
       player.cueVideoById({ videoId, startSeconds: second });
       playerState = CUED;
       hasPlayed = false;
+      jumpedAt = undefined;
       wokeAtSeconds = undefined;
       reportedSecond = second;
       reportedAt = undefined;
@@ -200,13 +228,10 @@ export function useYouTubePlayer({
         events: {
           onReady: () => {
             syncTimer = window.setInterval(() => {
-              checkSuspension();
+              checkPlayback();
               publishTime();
 
-              if (
-                reportedAt !== undefined &&
-                performance.now() - reportedAt >= PROGRESS_INTERVAL_MS
-              ) {
+              if (isReportDue()) {
                 reportPosition();
               }
             }, ACTIVE_SYNC_INTERVAL_MS);
@@ -224,10 +249,13 @@ export function useYouTubePlayer({
             followSyncedPosition();
           },
           onStateChange: ({ data }) => {
-            checkSuspension();
+            checkPlayback();
             playerState = data;
             if (data === PLAYING) {
               startReporting();
+              if (requestedSeekRef.current !== null) {
+                jumpedAt = checkedAt;
+              }
             }
 
             if (data === PLAYING || data === PAUSED || data === ENDED) {

@@ -78,9 +78,12 @@ beforeEach(async () => {
   localStorage.clear();
   otherStorage = undefined;
   suspendedFor = 0;
-  const now = Date.now;
-  vi.spyOn(Date, "now").mockImplementation(() => now() + suspendedFor);
+  const startedAt = Date.now();
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
+  const clockStart = performance.now();
+  vi.spyOn(Date, "now").mockImplementation(
+    () => startedAt + performance.now() - clockStart + suspendedFor,
+  );
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -207,17 +210,75 @@ test("a playing video is never moved, and reports every 30 seconds when the minu
   expect(player.cueVideoById).not.toHaveBeenCalled();
   expect(player.seekTo).not.toHaveBeenCalled();
 
-  player.time = 45;
-  await advance(31_000);
-  await expectOnlinePosition(45);
-
   const sent = progressUploads();
-  player.time = 45.6;
-  await advance(31_000);
+  await watch(29);
   expect(progressUploads()).toBe(sent);
-  player.time = 76;
+  await watch(1.5);
+  expect(progressUploads()).toBe(sent + 1);
+  await expectOnlinePosition(40);
+
+  await advance(31_000);
+  expect(progressUploads()).toBe(sent + 1);
+  await watch(1);
+  expect(progressUploads()).toBe(sent + 2);
+});
+
+test.each([
+  ["forward while playing", 300, () => {}],
+  ["back while playing", 12, () => {}],
+  ["while paused", 300, () => player.pause(player.time)],
+])("a jump %s is sent at once", async (_case, target, prepare) => {
+  await openPlayer();
+  player.play(10);
+  await watch(10);
+  prepare();
+  await settle();
+  const sent = progressUploads();
+
+  player.time = target;
+  await advance(1_000);
+
+  expect(progressUploads()).toBe(sent + 1);
+  await expectOnlinePosition(target);
+});
+
+test("the first timepoint click is sent at once", async () => {
+  await openPlayer();
+  fireEvent.click(
+    screen.getAllByRole("link", { name: "0:01ExampleA useful point" })[0],
+  );
+  player.play(1);
+
+  await advance(1_000);
+
+  await expectOnlinePosition(1);
+});
+
+test("a run of jumps is sent once, where it stops", async () => {
+  await openPlayer();
+  player.play(10);
+  await settle();
+  const sent = progressUploads();
+
+  for (const seconds of [60, 120, 180, 240]) {
+    player.time = seconds;
+    await advance(500);
+  }
+  expect(progressUploads()).toBe(sent);
   await advance(500);
-  await expectOnlinePosition(76);
+
+  expect(progressUploads()).toBe(sent + 1);
+  await expectOnlinePosition(240);
+});
+
+test("playing at double speed is not a jump", async () => {
+  await openPlayer();
+  player.play(10);
+  const sent = progressUploads();
+
+  await watch(20, 2);
+
+  expect(progressUploads()).toBe(sent);
 });
 
 test("a timepoint click keeps a refresh from cancelling the playback it starts", async () => {
@@ -395,6 +456,16 @@ async function playUntilReportIsDue() {
   await advance(31_000);
   await expectOnlinePosition(125);
   await advance(29_500);
+}
+
+async function watch(seconds: number, rate = 1) {
+  await act(async () => {
+    for (let tick = 0; tick < seconds * 2; tick++) {
+      player.time += rate / 2;
+      await vi.advanceTimersByTimeAsync(500);
+    }
+  });
+  await settle();
 }
 
 function suspend(milliseconds: number) {
