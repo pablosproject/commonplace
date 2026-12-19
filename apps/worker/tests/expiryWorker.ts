@@ -7,6 +7,10 @@ export class SyncGroup extends DeployedSyncGroup {
     return this.ctx.storage.getAlarm();
   }
 
+  async breakStorage(method: "deleteAll" | "setAlarm") {
+    this.ctx.storage[method] = () => Promise.reject(new Error("injected"));
+  }
+
   expireNow() {
     return this.ctx.storage.setAlarm(Date.now());
   }

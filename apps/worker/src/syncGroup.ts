@@ -3,6 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { z } from "zod";
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const EXPIRY_RETRY_MS = 24 * 60 * 60 * 1000;
 
 type SyncRecord = z.infer<typeof syncRecordSchema>;
 
@@ -11,20 +12,29 @@ export class SyncGroup extends DurableObject<Env> {
     return this.ctx.storage.kv.get<SyncRecord>(part);
   }
 
-  async write(part: SyncPart, record: SyncRecord) {
-    // No await from the version check to the alarm, so no other write can intervene.
-    const current = this.ctx.storage.kv.get<SyncRecord>(part);
-    if (current && current.version >= record.version) {
-      return false;
-    }
+  write(part: SyncPart, record: SyncRecord) {
+    // The transaction stores the record and its expiry together or not at all;
+    // no other await inside it lets a write intervene after the version check.
+    return this.ctx.storage.transaction(async () => {
+      const current = this.ctx.storage.kv.get<SyncRecord>(part);
+      if (current && current.version >= record.version) {
+        return false;
+      }
 
-    this.ctx.storage.kv.put(part, record);
-    await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+      this.ctx.storage.kv.put(part, record);
+      await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
 
-    return true;
+      return true;
+    });
   }
 
   async alarm() {
-    await this.ctx.storage.deleteAll();
+    // The runtime gives up after a few retries, long before a daily quota resets.
+    try {
+      await this.ctx.storage.deleteAll();
+    } catch (error) {
+      console.error("Sync group expiry failed", error);
+      await this.ctx.storage.setAlarm(Date.now() + EXPIRY_RETRY_MS);
+    }
   }
 }

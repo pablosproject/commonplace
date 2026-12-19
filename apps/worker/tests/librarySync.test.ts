@@ -291,6 +291,47 @@ describe("expiry", () => {
   });
 });
 
+describe("when expiry storage fails", () => {
+  it("stores neither a record nor a new expiry if the alarm is rejected", async () => {
+    const key = newKey();
+    const group = await expiringGroup(key);
+    await put(key, "library", { version: 1, data: sealed("a") }, expiryServer);
+    const alarm = await group.alarmTime();
+
+    await group.breakStorage("setAlarm");
+    for (const [part, version] of [
+      ["library", 2],
+      ["progress", 1],
+    ] as const) {
+      const body = { version, data: sealed("b") };
+      expect((await put(key, part, body, expiryServer)).status).toBe(500);
+    }
+
+    const library = await get(key, "library", undefined, expiryServer);
+    expect(await library.json()).toEqual({ version: 1, data: sealed("a") });
+    const progress = await get(key, "progress", undefined, expiryServer);
+    expect(progress.status).toBe(204);
+    expect(await group.alarmTime()).toBe(alarm);
+  });
+
+  it("tries to delete again a day later", async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const key = newKey();
+    const group = await expiringGroup(key);
+    await put(key, "library", { version: 1, data: sealed("a") }, expiryServer);
+
+    await group.breakStorage("deleteAll");
+    const before = Date.now();
+    await group.expireNow();
+
+    await vi.waitFor(async () => {
+      const next = (await group.alarmTime()) ?? 0;
+      expect(next).toBeGreaterThanOrEqual(before + day);
+      expect(next).toBeLessThanOrEqual(Date.now() + day);
+    });
+  });
+});
+
 describe("write limit", () => {
   it("refuses the 21st write from one IP and still answers reads", async () => {
     const key = newKey();
