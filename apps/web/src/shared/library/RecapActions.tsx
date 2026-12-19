@@ -13,8 +13,26 @@ import {
   Toast,
   Wrapper,
 } from "./Library.styles";
-import { LOCAL_STORAGE_NOTICE, sameRecap, type WebRecap } from "./storage";
-import { useLibrary } from "./useLibrary";
+import {
+  LOCAL_STORAGE_NOTICE,
+  sameRecap,
+  SYNCED_STORAGE_NOTICE,
+  type WebRecap,
+} from "./storage";
+import { librarySyncEnabled, type SyncOutcome } from "./sync";
+import { librarySync, useLibrary, useLibrarySync } from "./useLibrary";
+
+const UNSENT_SAVE: Partial<Record<SyncOutcome, string>> = {
+  failed:
+    "Saved on this device, not synced. A change from another device may replace it.",
+  "too-large":
+    "Saved on this device. The library is too large to sync, and a change from another device may replace it.",
+};
+const UNSENT_REMOVAL: Partial<Record<SyncOutcome, string>> = {
+  failed: "Removed from this device, not synced. The recap may come back.",
+  "too-large":
+    "Removed from this device. The library is too large to sync, and the recap may come back.",
+};
 
 export function RecapActions({
   webRecap,
@@ -25,12 +43,14 @@ export function RecapActions({
 }) {
   const { recap, management } = webRecap;
   const { entries, error: readError, actions } = useLibrary();
+  const connected = Boolean(useLibrarySync().pairing);
+  const [busy, setBusy] = useState(false);
   const { open, setOpen, wrapperRef, triggerRef } = usePopover();
   const dialogId = useId();
   const navigate = useNavigate();
-  const [confirmation, setConfirmation] = useState<"replace" | "remove" | null>(
-    null,
-  );
+  const [confirmation, setConfirmation] = useState<
+    { replacement: WebRecap } | "remove" | null
+  >(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const entry = entries.find((item) => item.recap.video.id === recap.video.id);
@@ -41,9 +61,8 @@ export function RecapActions({
     savedManagement.key === management.key &&
     savedManagement.ownerSecret === management.ownerSecret,
   );
-  const saved = Boolean(
-    entry && sameRecap(entry.recap, recap) && (!management || hasManagement),
-  );
+  const sameContent = Boolean(entry && sameRecap(entry.recap, recap));
+  const saved = sameContent && (connected || !management || hasManagement);
   const shareUrl = management
     ? buildShortLinkUrl(
         window.location.origin,
@@ -61,48 +80,76 @@ export function RecapActions({
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  function save(replace = false) {
+  function requestSave(input: WebRecap) {
     setError("");
+    if (entry && !sameContent) {
+      setConfirmation({ replacement: input });
+      return;
+    }
+
+    void save(input);
+  }
+
+  async function save(input: WebRecap) {
+    setError("");
+    setBusy(true);
     try {
-      const result = actions.save(
-        { recap, ...(management ? { management } : {}) },
-        replace,
-      );
-      if (result === "replacement-required") {
-        setConfirmation("replace");
+      let outcome: SyncOutcome = "local";
+      if (librarySyncEnabled) {
+        outcome = await librarySync.save(input);
       } else {
-        setConfirmation(null);
-        setOpen(false);
-        triggerRef.current?.focus();
-        setNotice(
-          management
-            ? "Recap and administrator access saved in this browser."
-            : "Recap saved in this browser.",
-        );
+        actions.save(input);
       }
+
+      setConfirmation(null);
+      setOpen(false);
+      triggerRef.current?.focus();
+      setNotice(
+        UNSENT_SAVE[outcome] ??
+          (input.management
+            ? "Recap and administrator access saved in this browser."
+            : "Recap saved in this browser."),
+      );
     } catch {
       setError(
         "Could not save. Browser storage may be full or unavailable. Your previous saved data has not been changed.",
       );
+    } finally {
+      setBusy(false);
     }
   }
 
-  function remove() {
+  async function remove() {
     setError("");
+    setBusy(true);
     try {
-      actions.remove(recap.video.id);
+      let outcome: SyncOutcome = "local";
+      if (librarySyncEnabled) {
+        outcome = await librarySync.remove(recap.video.id);
+        if (!wrapperRef.current) {
+          return;
+        }
+      } else {
+        actions.remove(recap.video.id);
+      }
+
       setConfirmation(null);
       setOpen(false);
       triggerRef.current?.focus();
       if (local) {
-        navigate("/saved");
+        navigate("/saved", { state: UNSENT_REMOVAL[outcome] });
       } else {
         setNotice(
-          "Removed from this browser. Links have not been invalidated.",
+          UNSENT_REMOVAL[outcome] ??
+            (outcome === "synced"
+              ? "Removed from your synced library. Links have not been invalidated."
+              : "Removed from this browser. Links have not been invalidated."),
         );
       }
     } catch {
       setError("Could not remove this recap. Browser storage is unavailable.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -178,19 +225,21 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-primary="true"
-                  disabled={Boolean(readError)}
-                  onClick={() => save()}
+                  disabled={Boolean(readError) || busy}
+                  onClick={() =>
+                    requestSave({
+                      recap,
+                      ...(management ? { management } : {}),
+                    })
+                  }
                 >
-                  {entry &&
-                  sameRecap(entry.recap, recap) &&
-                  management &&
-                  !hasManagement
+                  {sameContent && management && !hasManagement
                     ? "Save administrator access"
                     : "Save in this browser"}
                 </Button>
               </>
             ) : null}
-            {confirmation === "replace" ? (
+            {confirmation && confirmation !== "remove" ? (
               <div role="group" aria-label="Replace saved recap">
                 <p>
                   You already saved a different recap of this video. Replace it?
@@ -201,11 +250,21 @@ export function RecapActions({
                   <Button type="button" onClick={() => setConfirmation(null)}>
                     Cancel
                   </Button>
-                  <Button type="button" onClick={() => save(true)}>
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => save(confirmation.replacement)}
+                  >
                     Replace saved recap
                   </Button>
                 </Actions>
               </div>
+            ) : null}
+            {connected && saved && management && !hasManagement ? (
+              <Hint>
+                Management access from this link is not saved. To store it,
+                remove this recap and save it again from this link.
+              </Hint>
             ) : null}
             {saved || entry ? <Link to="/saved">View your recaps</Link> : null}
             {entry && !local ? (
@@ -232,6 +291,7 @@ export function RecapActions({
                 <Button
                   type="button"
                   data-danger="true"
+                  disabled={busy}
                   onClick={() =>
                     entry.management ? setConfirmation("remove") : remove()
                   }
@@ -242,8 +302,12 @@ export function RecapActions({
                   <div role="group" aria-label="Remove saved recap">
                     <p>
                       Remove this recap and all its saved administrator access
-                      from this browser? Without the original manage links, that
-                      access cannot be recovered. Links will not be invalidated.
+                      from{" "}
+                      {connected
+                        ? "all your connected devices"
+                        : "this browser"}
+                      ? Without the original manage links, that access cannot be
+                      recovered. Links will not be invalidated.
                     </p>
                     <Actions>
                       <Button
@@ -252,7 +316,12 @@ export function RecapActions({
                       >
                         Cancel
                       </Button>
-                      <Button type="button" data-danger="true" onClick={remove}>
+                      <Button
+                        type="button"
+                        data-danger="true"
+                        disabled={busy}
+                        onClick={remove}
+                      >
                         Remove recap and administrator access
                       </Button>
                     </Actions>
@@ -260,7 +329,9 @@ export function RecapActions({
                 ) : null}
               </>
             ) : null}
-            <Hint>{LOCAL_STORAGE_NOTICE}</Hint>
+            <Hint>
+              {connected ? SYNCED_STORAGE_NOTICE : LOCAL_STORAGE_NOTICE}
+            </Hint>
             {error || readError ? (
               <ErrorNotice role="alert">{error || readError}</ErrorNotice>
             ) : null}

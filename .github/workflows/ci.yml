@@ -25,6 +25,8 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          YOUTUBE_DL_SKIP_DOWNLOAD: "1"
 
       - name: Check
         run: npm run check
@@ -55,6 +57,8 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+        env:
+          YOUTUBE_DL_SKIP_DOWNLOAD: "1"
 
       - name: Build web app
         run: npm run build -w @commonplace/web

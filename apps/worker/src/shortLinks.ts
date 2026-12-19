@@ -4,6 +4,7 @@ import {
   toBase64Url,
 } from "@commonplace/video-util";
 import { z } from "zod";
+import { sha256 } from "./lib/sha256";
 
 const metadataSchema = shortLinkRecordSchema.omit({ data: true }).extend({
   ownerHash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -66,11 +67,7 @@ export async function invalidateShortLink(
 }
 
 async function sha256Hex(text: string) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(text),
-  );
-  return [...new Uint8Array(digest)]
+  return [...(await sha256(text))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 }

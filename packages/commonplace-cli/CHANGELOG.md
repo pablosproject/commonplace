@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Made short-link encryption use the encryption helper now shared with web library sync, with no change to the link format; an invalid key is now reported as `Invalid encryption key`.
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

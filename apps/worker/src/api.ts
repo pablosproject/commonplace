@@ -4,10 +4,13 @@ import {
   SHORT_LINK_DEFAULT_TTL_SECONDS,
   SHORT_LINK_MAX_BODY_BYTES,
   shortLinkIdSchema,
+  SYNC_RESOURCE,
 } from "@commonplace/video-util";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { rateLimit } from "./rateLimit";
+import { HTTPException } from "hono/http-exception";
+import { syncRoutes } from "./routes/sync";
+import { rateLimit } from "./middleware/rateLimit";
 import {
   createShortLink,
   invalidateShortLink,
@@ -24,6 +27,10 @@ api.use(async (c, next) => {
 });
 
 api.onError((error, c) => {
+  if (error instanceof HTTPException && error.status === 400) {
+    return c.json(invalidRequest, 400);
+  }
+
   console.error("Unhandled API error", error.name);
   return c.json({ error: "Something went wrong" }, 500);
 });
@@ -113,4 +120,5 @@ api.post("/r/:id/invalidate", rateLimit("READ_LIMITER"), async (c) => {
   return c.body(null, 204);
 });
 
+api.route(SYNC_RESOURCE, syncRoutes);
 api.all("*", (c) => c.json(notFound, 404));

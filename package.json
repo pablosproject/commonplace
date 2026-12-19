@@ -11,7 +11,7 @@
     "herdr": "./herdr-dev.sh",
     "dev:herdr": "./herdr-dev.sh",
     "dev:web": "npm run dev -w @commonplace/web",
-    "dev:worker": "npm run build -w @commonplace/web && npm run dev -w @commonplace/worker",
+    "dev:worker": "npm run build -w @commonplace/video-util && concurrently --kill-others --names web,worker \"VITE_LIBRARY_SYNC=1 VITE_SYNC_LOG=1 npm exec -w @commonplace/web -- vite --mode worker\" \"npm run dev -w @commonplace/worker -- --port 8788\"",
     "build": "npm run build -w @commonplace/video-util && npm run build -w @commonplace/web && npm run build -w commonplace-cli",
     "check": "npm run build -w @commonplace/video-util && npm run check -w @commonplace/video-util && npm run check -w @commonplace/web && npm run check -w @commonplace/worker && npm run check -w commonplace-cli",
     "format": "prettier --write .",
@@ -38,6 +38,7 @@
     }
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
     "prettier": "^3.3.3",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3"
