@@ -245,7 +245,7 @@ test.each(["creating", "joining"])(
     });
 
     expect(await librarySync.connect(pairing)).toBe("connected");
-    expect((await removing)?.synced).toBe(true);
+    expect((await removing)?.outcome).toBe("synced");
 
     const expected = (pairing ? [first, third] : [third])
       .map((item) => item.video.title)
@@ -288,6 +288,46 @@ test("a removal made from the page while pairing says what happened after the wa
   await screen.findByText(/Removed from your synced library/);
   expect(localTitles()).toEqual([]);
   expect(await onlineTitles()).toEqual([]);
+});
+
+test("removing an opened recap from an unconnected browser returns to the library", async () => {
+  local().save({ recap: first });
+  open(`/saved/${first.video.id}`);
+  await options();
+
+  await clickWhenEnabled("Remove from saved");
+
+  await screen.findByRole("heading", { name: /^Your recaps/ });
+  expect(localTitles()).toEqual([]);
+});
+
+test("a removal waiting for a pairing that fails still returns to the library", async () => {
+  local().save({ recap: first });
+  open(`/saved/${first.video.id}`);
+  await options();
+  const release = service.hold();
+  const connecting = librarySync.connect();
+  await waitFor(() => expect(service.requests).toContain("PUT library"));
+
+  await clickWhenEnabled("Remove from saved");
+  service.goOffline();
+  release();
+
+  expect(await connecting).toBe("failed");
+  await screen.findByRole("heading", { name: /^Your recaps/ });
+  expect(localTitles()).toEqual([]);
+});
+
+test("an opened recap removed in another tab stays on screen in an unconnected browser", async () => {
+  local().save({ recap: first });
+  open(`/saved/${first.video.id}`);
+  await screen.findByText(first.abstract);
+
+  local().remove(first.video.id);
+  window.dispatchEvent(new StorageEvent("storage", { key: LIBRARY_KEY }));
+
+  await waitFor(() => expect(localTitles()).toEqual([]));
+  expect(screen.getByText(first.abstract)).toBeTruthy();
 });
 
 test("pairing that is always rejected leaves the browser unconnected", async () => {
@@ -340,7 +380,7 @@ test("a simultaneous write is downloaded and the action applied again", async ()
 
   expect(await librarySync.save({ recap: first })).toEqual({
     result: "saved",
-    synced: true,
+    outcome: "synced",
   });
   expect(entries()).toHaveLength(2);
   expect(await onlineTitles()).toEqual(
@@ -359,8 +399,7 @@ test("after three repeats the action stays on this device and is reported as not
 
   expect(await librarySync.save({ recap: first })).toEqual({
     result: "saved",
-    synced: false,
-    unsent: "failed",
+    outcome: "failed",
   });
   expect(
     service.requests.filter((request) => request === "PUT library"),
@@ -376,8 +415,7 @@ test("a recap added before a conflict is reported as saved, not kept, if the nex
   const outcome = await librarySync.save({ recap: first });
   expect(outcome).toEqual({
     result: "saved",
-    synced: false,
-    unsent: "failed",
+    outcome: "failed",
   });
 });
 

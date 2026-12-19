@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { RecapActions } from "../../shared/library/RecapActions";
 import type { SavedRecap } from "../../shared/library/storage";
+import { librarySyncEnabled } from "../../shared/library/sync";
 import { useLibrarySync } from "../../shared/library/useLibrary";
 import { useSavedRecap } from "../../shared/library/useSavedRecap";
 import { RecapView } from "../../shared/recap/RecapView";
@@ -12,7 +13,7 @@ import { MessagePage } from "../../shared/ui/MessagePage";
 export function SavedRecapPage() {
   const { videoId } = useParams();
   const { savedRecap, error, actions, playbackSync } = useSavedRecap(videoId);
-  const { pairing, refreshing } = useLibrarySync();
+  const { refreshing } = useLibrarySync();
   const openedRecap = useRef<SavedRecap>();
   const savePosition = useCallback(
     (seconds: number) => {
@@ -26,9 +27,9 @@ export function SavedRecapPage() {
     openedRecap.current = savedRecap;
   }
 
-  // A sync may remove the recap while its video is playing: keep showing what was opened.
+  // A removal, even this page's own, may land while its video is playing or its action is still running: keep showing what was opened.
   const keptRecap =
-    pairing && openedRecap.current?.recap.video.id === videoId
+    librarySyncEnabled && openedRecap.current?.recap.video.id === videoId
       ? openedRecap.current
       : undefined;
   const entry = savedRecap ?? keptRecap;

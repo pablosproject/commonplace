@@ -37,6 +37,8 @@ const syncProgressSchema = z.strictObject({
 
 type SyncState = z.infer<typeof stateSchema>;
 type Unsent = "failed" | "too-large";
+// Where a change ended up: only on this device, in the online copy, or kept local because the upload failed.
+export type SyncOutcome = "local" | "synced" | Unsent;
 
 export const librarySyncEnabled = import.meta.env.VITE_LIBRARY_SYNC === "1";
 
@@ -246,11 +248,11 @@ export class LibrarySync {
   private change<T>(apply: (refreshed: boolean) => T) {
     return navigator.locks.request(
       LOCK_NAME,
-      async (): Promise<{ result: T; synced: boolean; unsent?: Unsent }> => {
+      async (): Promise<{ result: T; outcome: SyncOutcome }> => {
         // Without a pairing the change only applies locally.
         const pairing = this.readState()?.pairing;
         if (!pairing) {
-          return { result: apply(false), synced: false };
+          return { result: apply(false), outcome: "local" };
         }
 
         for (let attempt = 1; ; attempt++) {
@@ -265,25 +267,22 @@ export class LibrarySync {
           // Apply the change locally; a replacement waits for the user's confirmation.
           const result = apply(!unsent);
           if (result === "replacement-required" || unsent) {
-            return { result, synced: false, unsent };
+            return { result, outcome: unsent ?? "local" };
           }
 
           // Send it as the next version; a rejection means another device wrote first.
           try {
             const { libraryVersion } = this.storedState(pairing);
             if (await this.pushLibrary(pairing, libraryVersion + 1)) {
-              return { result, synced: true };
+              return { result, outcome: "synced" };
             }
           } catch (error) {
-            return {
-              result,
-              synced: false,
-              unsent: this.unsentReason(pairing, error),
-            };
+            const unsent = this.unsentReason(pairing, error);
+            return { result, outcome: unsent ?? "local" };
           }
 
           if (attempt === ATTEMPTS) {
-            return { result, synced: false, unsent: "failed" };
+            return { result, outcome: "failed" };
           }
         }
       },

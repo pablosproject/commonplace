@@ -19,16 +19,16 @@ import {
   SYNCED_STORAGE_NOTICE,
   type WebRecap,
 } from "./storage";
-import { librarySyncEnabled } from "./sync";
+import { librarySyncEnabled, type SyncOutcome } from "./sync";
 import { librarySync, useLibrary, useLibrarySync } from "./useLibrary";
 
-const UNSENT_SAVE = {
+const UNSENT_SAVE: Partial<Record<SyncOutcome, string>> = {
   failed:
     "Saved on this device, not synced. A change from another device may replace it.",
   "too-large":
     "Saved on this device. The library is too large to sync, and a change from another device may replace it.",
 };
-const UNSENT_REMOVAL = {
+const UNSENT_REMOVAL: Partial<Record<SyncOutcome, string>> = {
   failed: "Removed from this device, not synced. The recap may come back.",
   "too-large":
     "Removed from this device. The library is too large to sync, and the recap may come back.",
@@ -84,9 +84,9 @@ export function RecapActions({
     setError("");
     setBusy(true);
     try {
-      const { result, unsent } = librarySyncEnabled
+      const { result, outcome } = librarySyncEnabled
         ? await librarySync.save(input, replace)
-        : { result: actions.save(input, replace), unsent: undefined };
+        : { result: actions.save(input, replace), outcome: "local" as const };
       if (result === "replacement-required") {
         setConfirmation({ replacement: input });
         setOpen(true);
@@ -100,13 +100,12 @@ export function RecapActions({
         setNotice(
           "Already in your synced library. The online copy was kept, with the management access it already had.",
         );
-      } else if (unsent) {
-        setNotice(UNSENT_SAVE[unsent]);
       } else {
         setNotice(
-          input.management
-            ? "Recap and administrator access saved in this browser."
-            : "Recap saved in this browser.",
+          UNSENT_SAVE[outcome] ??
+            (input.management
+              ? "Recap and administrator access saved in this browser."
+              : "Recap saved in this browser."),
         );
       }
     } catch {
@@ -122,10 +121,9 @@ export function RecapActions({
     setError("");
     setBusy(true);
     try {
-      let unsent;
-      let synced = false;
+      let outcome: SyncOutcome = "local";
       if (librarySyncEnabled) {
-        ({ unsent, synced } = await librarySync.remove(recap.video.id));
+        ({ outcome } = await librarySync.remove(recap.video.id));
         if (!wrapperRef.current) {
           return;
         }
@@ -137,14 +135,13 @@ export function RecapActions({
       setOpen(false);
       triggerRef.current?.focus();
       if (local) {
-        navigate("/saved", { state: unsent && UNSENT_REMOVAL[unsent] });
-      } else if (unsent) {
-        setNotice(UNSENT_REMOVAL[unsent]);
+        navigate("/saved", { state: UNSENT_REMOVAL[outcome] });
       } else {
         setNotice(
-          synced
-            ? "Removed from your synced library. Links have not been invalidated."
-            : "Removed from this browser. Links have not been invalidated.",
+          UNSENT_REMOVAL[outcome] ??
+            (outcome === "synced"
+              ? "Removed from your synced library. Links have not been invalidated."
+              : "Removed from this browser. Links have not been invalidated."),
         );
       }
     } catch {
