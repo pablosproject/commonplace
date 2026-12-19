@@ -27,6 +27,7 @@ const stateSchema = z.strictObject({
   libraryError: z.enum(["pending", "too-large"]).optional(),
   libraryRevision: z.int().nonnegative().optional(),
   positionRevision: z.int().nonnegative().optional(),
+  positionRevisions: z.record(z.string(), z.int().nonnegative()).optional(),
   positionPending: z.boolean().optional(),
   lastSyncedAt: z.number().nonnegative().optional(),
 });
@@ -139,6 +140,7 @@ export class LibrarySync {
       revision = (state.positionRevision ?? 0) + 1;
       this.advance(state.pairing, {
         positionRevision: revision,
+        positionRevisions: { ...state.positionRevisions, [videoId]: revision },
         positionPending: true,
       });
     } catch (error) {
@@ -259,6 +261,9 @@ export class LibrarySync {
       pairing,
       libraryVersion,
       progressVersion: 0,
+      positionPending: this.library
+        .read()
+        .some((entry) => entry.positionSeconds !== undefined),
       lastSyncedAt: Date.now(),
     });
     try {
@@ -356,14 +361,19 @@ export class LibrarySync {
       return;
     }
 
-    if (!(await this.pushLibrary(pairing, libraryVersion))) {
+    const version = libraryVersion + (libraryError === "pending" ? 1 : 0);
+    if (!(await this.pushLibrary(pairing, version))) {
       throw new Error("Library changed during refresh");
     }
   }
 
   private async pullProgress(pairing: string) {
-    const { progressVersion, positionRevision, positionPending } =
-      this.storedState(pairing);
+    const {
+      progressVersion,
+      positionRevision,
+      positionRevisions,
+      positionPending,
+    } = this.storedState(pairing);
     const remote = await readDataset(
       "progress",
       syncProgressSchema,
@@ -381,20 +391,26 @@ export class LibrarySync {
       return;
     }
 
-    let version = progressVersion || 1;
+    let version = progressVersion
+      ? progressVersion + (this.storedState(pairing).positionPending ? 1 : 0)
+      : 1;
     if (remote.status === "found" && remote.version > progressVersion) {
-      const unchanged =
-        this.storedState(pairing).positionRevision === positionRevision;
-      if (unchanged) {
-        this.library.setPositions(remote.value.positions);
-      }
+      const current = this.storedState(pairing);
+      const unchanged = current.positionRevision === positionRevision;
+      const positions = Object.fromEntries(
+        Object.entries(remote.value.positions).filter(
+          ([videoId]) =>
+            current.positionRevisions?.[videoId] ===
+            positionRevisions?.[videoId],
+        ),
+      );
+      this.library.setPositions(positions);
       // A newer online copy wins, once this browser has synced before.
       if (progressVersion > 0) {
         this.advance(pairing, {
           progressVersion: remote.version,
-          positionPending: unchanged
-            ? false
-            : this.storedState(pairing).positionPending,
+          positionPending: unchanged ? false : current.positionPending,
+          positionRevisions: unchanged ? undefined : current.positionRevisions,
         });
         return;
       }
@@ -465,6 +481,10 @@ export class LibrarySync {
         progressVersion: version,
         positionPending:
           state.positionRevision === revision ? false : state.positionPending,
+        positionRevisions:
+          state.positionRevision === revision
+            ? undefined
+            : state.positionRevisions,
         lastSyncedAt: Date.now(),
       });
     }

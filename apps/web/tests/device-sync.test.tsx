@@ -776,8 +776,51 @@ test("an older position response does not clear a newer pending position", async
   expect(librarySync.getSnapshot().positionError).toBe(false);
 });
 
+test("a concurrent position report preserves another video's newer online position", async () => {
+  local().save({ recap: first });
+  local().save({ recap: second });
+  local().setPositions({ [first.video.id]: 10, [second.video.id]: 20 });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  await librarySync.reportPosition(first.video.id, 90);
+  await useDevice("A");
+  const otherTab = new LibrarySync(local());
+  let sending: Promise<void> | undefined;
+  service.beforeNext("GET progress", () => {
+    sending = otherTab.reportPosition(second.video.id, 40);
+  });
+  await refresh();
+  await sending;
+  expect((await online("progress")).positions).toMatchObject({
+    [first.video.id]: 90,
+    [second.video.id]: 40,
+  });
+  await useDevice("B");
+  await refresh();
+  expect(positions()).toEqual([90, 40]);
+});
+
 test("a position reported during a refresh is not replaced by the response", async () => {
   local().save({ recap: first });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  await librarySync.reportPosition(first.video.id, 90);
+  await useDevice("A");
+  let sending: Promise<void> | undefined;
+  service.beforeNext("GET progress", () => {
+    sending = librarySync.reportPosition(first.video.id, 25);
+  });
+  await refresh();
+  await sending;
+  expect(positions()).toEqual([25]);
+  expect((await online("progress")).positions[first.video.id]).toBe(25);
+});
+
+test("a repeated position reported during refresh is not replaced by a newer online copy", async () => {
+  local().save({ recap: first });
+  local().setPositions({ [first.video.id]: 25 });
   const pairing = await createGroup();
   await useDevice("B");
   await join(pairing);
@@ -1038,6 +1081,112 @@ test("a conflict replaces locally retained credentials with the online copy's cr
   ).toBe("synced");
   expect(entries()[0].management).toEqual(onlineManagement);
   expect((await onlineEntries())[0].management).toEqual(onlineManagement);
+});
+
+test.each(["save", "remove", "progress"] as const)(
+  "a pending %s after expiry reaches a second browser at the previous version",
+  async (change) => {
+    local().save({ recap: first });
+    local().setPositions({ [first.video.id]: 10 });
+    const pairing = await createGroup();
+    await useDevice("B");
+    await join(pairing);
+    await useDevice("A");
+    await refresh();
+    await useDevice("B");
+    await refresh();
+    await useDevice("A");
+    service.expire(change === "progress" ? "progress" : "library");
+    service.goOffline();
+    if (change === "save") {
+      expect(await librarySync.save({ recap: second })).toBe("failed");
+    } else if (change === "remove") {
+      expect(await librarySync.remove(first.video.id)).toBe("failed");
+    } else {
+      await librarySync.reportPosition(first.video.id, 90);
+    }
+    service.goOnline();
+    await refresh();
+    await useDevice("B");
+    await refresh();
+    if (change === "save") {
+      expect(localTitles()).toEqual(
+        [first.video.title, second.video.title].sort(),
+      );
+    } else if (change === "remove") {
+      expect(localTitles()).toEqual([]);
+    } else {
+      expect(positions()).toEqual([90]);
+    }
+  },
+);
+
+test("a position reported while checking an expired dataset uses a new version", async () => {
+  local().save({ recap: first });
+  local().setPositions({ [first.video.id]: 10 });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  await useDevice("A");
+  await refresh();
+  await useDevice("B");
+  await refresh();
+  await useDevice("A");
+  const previousVersion = service.object("progress")!.version;
+  service.expire("progress");
+  let sending: Promise<void> | undefined;
+  service.beforeNext("GET progress", () => {
+    sending = librarySync.reportPosition(first.video.id, 90);
+  });
+  await refresh();
+  expect(service.object("progress")!.version).toBeGreaterThan(previousVersion);
+  await sending;
+  await useDevice("B");
+  await refresh();
+  expect(positions()).toEqual([90]);
+});
+
+test("a failed first position upload is reported and retried", async () => {
+  local().save({ recap: first });
+  local().setPositions({ [first.video.id]: 42 });
+  service.beforeNext("PUT progress", () => {
+    throw new TypeError("Offline");
+  });
+  await createGroup();
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "error",
+    positionError: true,
+  });
+  service.beforeNext("PUT progress", () => {
+    throw new TypeError("Offline");
+  });
+  await refresh();
+  expect(librarySync.getSnapshot().positionError).toBe(true);
+  await refresh();
+  expect((await online("progress")).positions[first.video.id]).toBe(42);
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "synced",
+    positionError: false,
+  });
+});
+
+test("a failed first empty progress upload is a refresh failure, not a position failure", async () => {
+  local().save({ recap: first });
+  service.beforeNext("PUT progress", () => {
+    throw new TypeError("Offline");
+  });
+  await createGroup();
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "error",
+    refreshError: true,
+    positionError: false,
+  });
+  await refresh();
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "synced",
+    refreshError: false,
+    positionError: false,
+  });
 });
 
 test("the first browser to return after expiry uploads its copy", async () => {
