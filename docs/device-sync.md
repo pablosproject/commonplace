@@ -2,7 +2,7 @@
 
 Device sync lets one person move between phone, desktop and tablet: the same saved recaps, and each video resumes where it was left. There are no accounts. It is opt-in, and it is **best effort**, not a multiplayer system and not a backup: each online copy has a version, the first write wins, and a browser that arrives late updates itself and applies its action again. The devices don't need to be online at the same time.
 
-This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It exists only in builds with `VITE_LIBRARY_SYNC=1` and needs the Worker's `LIBRARY_SYNC` R2 binding; `npm run dev:worker` has both.
+This document is the contract between the **web app** (`apps/web`) and the **Worker** (`apps/worker`). See [sharing and privacy](sharing.md#device-sync) for what leaves the device. It exists only in builds with `VITE_LIBRARY_SYNC=1` and needs the Worker's `LIBRARY_SYNC` Durable Object binding; `npm run dev:worker` has both.
 
 ## Pairing
 
@@ -34,13 +34,11 @@ type SyncState = {
 };
 ```
 
-Online, a group is two R2 objects, so that updating a position does not upload the recaps again:
+Online, a group is one SQLite-backed [Durable Object](https://developers.cloudflare.com/durable-objects/), named by the base64url SHA-256 of `pairingKey`; the key itself is neither stored nor passed to it. It holds two records, so that updating a position does not upload the recaps again:
 
 ```
-v1/<base64url SHA-256 of pairingKey>/library
-v1/<base64url SHA-256 of pairingKey>/progress
-    body:           JSON → deflate-raw → AES-256-GCM → base64url
-    customMetadata: { version: "12" }
+library  { version: 12, data: "<JSON → deflate-raw → AES-256-GCM → base64url>" }
+progress { version: 40, data: "<same encoding>" }
 ```
 
 ```ts
@@ -59,9 +57,13 @@ The library includes short-link management access. Encryption is the same as for
 | `GET`, optional `If-None-Match: "<version>"`  | `304` same version; `200` with the record otherwise; `204` absent or expired |
 | `PUT` with a record, at most 1 MiB as a whole | `204` accepted; `409` the stored version is equal or higher; `413` too large |
 
-Other responses: `400` invalid request, `401` missing or malformed key, `404` when the deployment has no sync storage, `429` rate limited. Sync requests share the per-IP rate limit of short-link reads, and opening a page costs two.
+Other responses: `400` invalid request, `401` missing or malformed key, `404` when the deployment has no sync storage, `429` rate limited, `500` when storage fails, including an exhausted quota.
 
-The version check and the write are atomic (a conditional R2 write): of two simultaneous writes of one version, one is accepted.
+Both limits are per client IP. Reads share the limit of short-link reads, and opening a page costs two. Writes have their own limit of 20 per minute.
+
+The group's object checks the version and writes in one step: of two simultaneous writes of one version, one is accepted.
+
+On the Workers Free plan, when a [free quota](https://developers.cloudflare.com/durable-objects/platform/pricing/) runs out, sync can stop for everyone until it frees up; local libraries are unaffected.
 
 ## Sync rules
 
@@ -119,7 +121,7 @@ Over the limit, the save stays on this device and is not sent, and the app says 
 
 ## Expiry
 
-The online copy is deleted 30 days after its last write, by an R2 lifecycle rule. Reads don't extend it, and the two parts expire separately. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
+The online copy is deleted, both parts together, 30 days after the last accepted write of either, by the group object's alarm. Reads don't extend it. The first connected browser to return uploads its copy again. If every local copy is gone by then, nothing can be recovered.
 
 ## Debugging
 
@@ -135,5 +137,5 @@ Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm 
 | Web client   | `apps/web/src/shared/library/` (`sync.ts`, `storage.ts`)       |
 | Pairing UI   | `apps/web/src/pages/saved/SyncControls.tsx`                    |
 | Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                |
-| Worker       | `apps/worker/src/librarySync.ts`                               |
+| Worker       | `apps/worker/src/librarySync.ts`, `syncGroup.ts`               |
 | Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`     |
