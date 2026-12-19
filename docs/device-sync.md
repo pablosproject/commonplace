@@ -16,7 +16,7 @@ The browsers that share a library form a **sync group**, defined by two random 3
 The **pairing link** is `/saved#sync=<pairingKey>.<encryptionKey>`. Every connected browser offers it as a link and as a locally generated QR code, so there is no primary device. Opening it connects nothing until the user confirms.
 
 - **Creating a group** uploads the local library.
-- **Joining** merges the local library with the online one. Each local recap is an [add](#save-and-remove): for a video on both sides, the whole online copy wins, management access included.
+- **Joining** merges the local library with the online one. For a video on both sides, the whole online copy wins, management access included.
 - **Joining fails if the group has no online library** (never created, or expired). Open Commonplace on a connected device first, then use the same link again.
 - **If another device writes first**, pairing fails and the user can try the same invitation again.
 - **A failed pairing leaves the browser unconnected.** If the merged recaps were stored but saving the pairing failed, the merged recaps stay on the device.
@@ -86,14 +86,13 @@ Local versions move only with an accepted upload or a download. If a refresh upl
 
 The browser applies the action locally, then uploads with version + 1. Only if the upload gets a `409` does it refresh the library, reapply the action, and retry the upload, up to 3 retries. Recaps are compared by video id:
 
-| Action                         | Video online          | Video not online |
-| ------------------------------ | --------------------- | ---------------- |
-| add                            | the online copy stays | adds it          |
-| replace, confirmed by the user | replaces it           | adds it          |
-| remove                         | deletes it            | no effect        |
+| Action | Video already in the library | Video not in the library |
+| ------ | ---------------------------- | ------------------------ |
+| save   | replaces the recap           | adds it                  |
+| remove | deletes it                   | no effect                |
 
-- **Adding the same recap again changes nothing**, management access included: saving from a manage link does not add the credentials to a copy that is already there. To store them, remove the recap and save it again from that link.
-- **Adding a different recap** of a video asks the user to confirm a replacement. Until then nothing changes.
+- **If this browser already shows a different saved recap** for the same video, the app asks for confirmation before saving. If a conflict reveals a copy the app did not show, it reapplies the save without asking again.
+- **If a connected browser already shows the same recap as saved**, it does not offer to save management access from the link. To store that access, remove the copy and save again from the manage link. Once a save starts, it stores any credentials supplied with the recap. If none are supplied, it keeps the credentials in the copy being replaced, which can be the newer online copy after a conflict.
 
 All network work of one browser runs inside one [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and local storage is read again before every change, so two tabs cannot overwrite each other. A save or remove made while the browser is pairing waits for the pairing to end, then syncs like any other. Each request times out after 5 seconds.
 

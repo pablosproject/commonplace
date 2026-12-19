@@ -80,34 +80,36 @@ export function RecapActions({
     return () => window.clearTimeout(timeout);
   }, [notice]);
 
-  async function save(input: WebRecap, replace = false) {
+  function requestSave(input: WebRecap) {
+    setError("");
+    if (entry && !sameContent) {
+      setConfirmation({ replacement: input });
+      return;
+    }
+
+    void save(input);
+  }
+
+  async function save(input: WebRecap) {
     setError("");
     setBusy(true);
     try {
-      const { result, outcome } = librarySyncEnabled
-        ? await librarySync.save(input, replace)
-        : { result: actions.save(input, replace), outcome: "local" as const };
-      if (result === "replacement-required") {
-        setConfirmation({ replacement: input });
-        setOpen(true);
-        return;
+      let outcome: SyncOutcome = "local";
+      if (librarySyncEnabled) {
+        outcome = await librarySync.save(input);
+      } else {
+        actions.save(input);
       }
 
       setConfirmation(null);
       setOpen(false);
       triggerRef.current?.focus();
-      if (result === "kept") {
-        setNotice(
-          "Already in your synced library. The online copy was kept, with the management access it already had.",
-        );
-      } else {
-        setNotice(
-          UNSENT_SAVE[outcome] ??
-            (input.management
-              ? "Recap and administrator access saved in this browser."
-              : "Recap saved in this browser."),
-        );
-      }
+      setNotice(
+        UNSENT_SAVE[outcome] ??
+          (input.management
+            ? "Recap and administrator access saved in this browser."
+            : "Recap saved in this browser."),
+      );
     } catch {
       setError(
         "Could not save. Browser storage may be full or unavailable. Your previous saved data has not been changed.",
@@ -123,7 +125,7 @@ export function RecapActions({
     try {
       let outcome: SyncOutcome = "local";
       if (librarySyncEnabled) {
-        ({ outcome } = await librarySync.remove(recap.video.id));
+        outcome = await librarySync.remove(recap.video.id);
         if (!wrapperRef.current) {
           return;
         }
@@ -225,7 +227,10 @@ export function RecapActions({
                   data-primary="true"
                   disabled={Boolean(readError) || busy}
                   onClick={() =>
-                    save({ recap, ...(management ? { management } : {}) })
+                    requestSave({
+                      recap,
+                      ...(management ? { management } : {}),
+                    })
                   }
                 >
                   {sameContent && management && !hasManagement
@@ -248,7 +253,7 @@ export function RecapActions({
                   <Button
                     type="button"
                     disabled={busy}
-                    onClick={() => save(confirmation.replacement, true)}
+                    onClick={() => save(confirmation.replacement)}
                   >
                     Replace saved recap
                   </Button>

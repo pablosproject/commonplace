@@ -77,7 +77,6 @@ function saveRecap(
     url: string;
     management?: { ownerSecret: string; expiresAt: string };
   },
-  replace = false,
 ) {
   const url = new URL(source.url, "https://example.com");
   const management = source.management
@@ -87,7 +86,7 @@ function saveRecap(
         key: url.hash.slice(3),
       }
     : undefined;
-  return newTestLibrary().save({ recap, management }, replace);
+  return newTestLibrary().save({ recap, management });
 }
 
 const writeText = vi.fn(async (_text: string) => {});
@@ -399,7 +398,7 @@ test("a missing local copy explains that its address is not a share link", () =>
 test("a retained administrator link is not shared as the replaced recap", async () => {
   saveRecap(recap, adminSource);
   const current = { url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}` };
-  saveRecap({ ...recap, abstract: "Replacement" }, current, true);
+  saveRecap({ ...recap, abstract: "Replacement" }, current);
   open(`/saved/${recap.video.id}`);
   await options();
   expect(screen.queryByRole("button", { name: "Copy reader link" })).toBeNull();

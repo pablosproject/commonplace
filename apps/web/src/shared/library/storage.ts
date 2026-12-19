@@ -30,7 +30,6 @@ const librarySchema = z.strictObject({
 
 export type WebRecap = z.infer<typeof webRecapSchema>;
 export type SavedRecap = z.infer<typeof savedRecapSchema>;
-export type SaveRecapResult = "saved" | "replacement-required";
 
 const STORAGE_KEY = "commonplace.library.v1";
 const READ_ERROR =
@@ -144,14 +143,16 @@ export class LibraryStorage {
     return this.snapshot.entries;
   }
 
-  save(input: WebRecap, replace = false): SaveRecapResult {
+  exists(videoId: string) {
+    this.read();
+    return this.entries.has(videoId);
+  }
+
+  save(input: WebRecap) {
     const { recap, management } = webRecapSchema.parse(input);
 
     this.read();
     const existing = this.entries.get(recap.video.id);
-    if (existing && !sameRecap(existing.recap, recap) && !replace) {
-      return "replacement-required";
-    }
 
     let managementMatchesRecap = Boolean(management);
     if (!management && existing?.management) {
@@ -168,7 +169,6 @@ export class LibraryStorage {
     const next = new Map(this.entries);
     next.set(recap.video.id, entry);
     this.commit(next);
-    return "saved";
   }
 
   saveTime(videoId: string, positionSeconds: number) {

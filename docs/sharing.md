@@ -62,7 +62,7 @@ Removing a saved video deletes the local recap and all its saved credentials, wi
 
 **What leaves the device:** the library and the playback positions, compressed and then encrypted in the browser. The library includes **short-link management access** (owner secrets and reading keys), so every connected browser can manage your short links. The encryption key never leaves the paired devices.
 
-**When management access is not synced:** saving a recap that is already in the synced library, with the same content, changes nothing, so credentials from a manage link are not added to it; remove it and save it again to store them. When a browser joins a group and both sides have a recap of one video, the online copy wins: management access saved only in that browser for it is **lost**.
+**When management access is not synced:** if a connected browser already shows the same recap as saved, the app does not offer to save credentials from the manage link. Remove the copy and save it again from that link to store them. A save that has already started can still replace a copy discovered during [conflict handling](device-sync.md#save-and-remove). When a browser joins a group and both sides have a recap of one video, the online copy wins: management access saved only in that browser for it is **lost**.
 
 **What the server sees:** the pairing key on each request (only its hash is stored), the version, size and date of each encrypted dataset, and the client IP, used for rate limiting. It cannot see which videos are saved or anything in them.
 

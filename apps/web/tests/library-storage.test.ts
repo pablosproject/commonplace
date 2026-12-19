@@ -1,11 +1,7 @@
 // @vitest-environment jsdom
 import type { Recap } from "@commonplace/video-util";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import {
-  LibraryStorage,
-  sameRecap,
-  type SaveRecapResult,
-} from "../src/shared/library/storage";
+import { LibraryStorage, sameRecap } from "../src/shared/library/storage";
 import {
   adminSource,
   linkId,
@@ -36,7 +32,6 @@ function saveRecap(
     url: string;
     management?: { ownerSecret: string; expiresAt: string };
   },
-  replace = false,
 ) {
   const url = new URL(source.url, "https://example.com");
   const management = source.management
@@ -46,7 +41,7 @@ function saveRecap(
         key: url.hash.slice(3),
       }
     : undefined;
-  return newTestLibrary().save({ recap, management }, replace);
+  return newTestLibrary().save({ recap, management });
 }
 const savePlaybackPosition: LibraryStorage["saveTime"] = (...args) =>
   newTestLibrary().saveTime(...args);
@@ -138,6 +133,17 @@ describe("browser library", () => {
     expect(localStorage.getItem("commonplace.library.v1")).toBe("invalid");
     unsubscribe();
   });
+  test("checks existence against current storage and rejects corrupt data", () => {
+    const library = newTestLibrary();
+    expect(library.exists(recap.video.id)).toBe(false);
+    newTestLibrary().save({ recap });
+    expect(library.exists(recap.video.id)).toBe(true);
+    newTestLibrary().remove(recap.video.id);
+    expect(library.exists(recap.video.id)).toBe(false);
+    localStorage.setItem("commonplace.library.v1", "invalid");
+    expect(() => library.exists(recap.video.id)).toThrow();
+  });
+
   test("rejects invalid management credentials without saving", () => {
     const library = newTestLibrary();
     expect(() =>
@@ -155,8 +161,7 @@ describe("browser library", () => {
   });
 
   test("saves optional management credentials separately from the recap", () => {
-    const result: SaveRecapResult = saveRecap(recap, adminSource);
-    expect(result).toBe("saved");
+    saveRecap(recap, adminSource);
     expect(readLibrary()[0].management).toEqual({
       ...adminSource.management,
       linkId,
@@ -181,7 +186,7 @@ describe("browser library", () => {
 
   test("stores a complete recap without a link, surviving reloads without a server", () => {
     expect(readLibrary()).toEqual([]);
-    expect(saveRecap(recap, source)).toBe("saved");
+    saveRecap(recap, source);
     expect(readLibrary()[0].recap).toEqual(recap);
     expect(readLibrary()[0].management).toBeUndefined();
   });
@@ -194,13 +199,11 @@ describe("browser library", () => {
     expect(readLibrary()).toHaveLength(1);
   });
 
-  test("requires explicit replacement and preserves the administrative link", () => {
+  test("replaces a recap and preserves the administrative link", () => {
     saveRecap(recap, adminSource);
     const next = { ...recap, abstract: "A different summary" };
     const nextSource = { url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}` };
-    expect(saveRecap(next, nextSource)).toBe("replacement-required");
-    expect(readLibrary()[0].recap).toEqual(recap);
-    saveRecap(next, nextSource, true);
+    saveRecap(next, nextSource);
     const [entry] = readLibrary();
     expect(entry.recap).toEqual(next);
     expect(entry.management).toEqual({
@@ -229,7 +232,7 @@ describe("browser library", () => {
       url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}`,
       management: { ...adminSource.management, ownerSecret: "x".repeat(43) },
     };
-    expect(saveRecap(recap, next)).toBe("saved");
+    saveRecap(recap, next);
     expect(readLibrary()[0].management).toEqual({
       ...next.management,
       linkId: "BBBBBBBBBBBBBBBBBBBBBB",
@@ -243,7 +246,7 @@ describe("browser library", () => {
       ...adminSource.management,
       ownerSecret: "x".repeat(43),
     };
-    expect(saveRecap(recap, { ...adminSource, management })).toBe("saved");
+    saveRecap(recap, { ...adminSource, management });
     expect(readLibrary()[0].management).toEqual({
       ...management,
       linkId,
@@ -353,7 +356,7 @@ describe("browser library", () => {
       throw new DOMException("Full", "QuotaExceededError");
     });
     expect(() =>
-      saveRecap({ ...recap, abstract: "Replacement" }, source, true),
+      saveRecap({ ...recap, abstract: "Replacement" }, source),
     ).toThrow();
     expect(localStorage.getItem("commonplace.library.v1")).toBe(original);
     expect(() => removeSavedRecap(recap.video.id)).toThrow();

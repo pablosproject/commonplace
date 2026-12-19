@@ -211,7 +211,7 @@ test.each(["creating", "joining"])(
     });
 
     expect(await librarySync.connect(pairing)).toBe("connected");
-    expect((await saving)?.result).toBe("saved");
+    expect(await saving).toBe("synced");
 
     expect(localTitles()).toContain(third.video.title);
     expect(await onlineTitles()).toContain(third.video.title);
@@ -232,7 +232,7 @@ test.each(["creating", "joining"])(
     });
 
     expect(await librarySync.connect(pairing)).toBe("connected");
-    expect((await removing)?.outcome).toBe("synced");
+    expect(await removing).toBe("synced");
 
     const expected = (pairing ? [first, third] : [third])
       .map((item) => item.video.title)
@@ -319,10 +319,7 @@ test("an opened recap removed in another tab stays on screen in an unconnected b
 
 test("saving again a kept recap whose management access is from an earlier version does not store that access", async () => {
   local().save({ recap: first, management });
-  local().save(
-    { recap: { ...first, abstract: "Newer" }, management: undefined },
-    true,
-  );
+  local().save({ recap: { ...first, abstract: "Newer" } });
   expect(entries()[0].managementMatchesRecap).toBe(false);
   open(`/saved/${first.video.id}`);
   await screen.findByText("Newer");
@@ -397,10 +394,7 @@ test("a simultaneous write is downloaded and the action applied again", async ()
   });
   stubUnlocked();
 
-  expect(await librarySync.save({ recap: first })).toEqual({
-    result: "saved",
-    outcome: "synced",
-  });
+  expect(await librarySync.save({ recap: first })).toBe("synced");
   expect(entries()).toHaveLength(2);
   expect(await onlineTitles()).toEqual(
     [first.video.title, second.video.title].sort(),
@@ -416,10 +410,7 @@ test("after three repeats the action stays on this device and is reported as not
   service.beforeNext("PUT library", interfere);
   service.requests.length = 0;
 
-  expect(await librarySync.save({ recap: first })).toEqual({
-    result: "saved",
-    outcome: "failed",
-  });
+  expect(await librarySync.save({ recap: first })).toBe("failed");
   expect(
     service.requests.filter((request) => request === "PUT library"),
   ).toHaveLength(4);
@@ -432,10 +423,7 @@ test("a recap stays saved locally if the conflict read fails", async () => {
     service.goOffline();
   });
   const outcome = await librarySync.save({ recap: first });
-  expect(outcome).toEqual({
-    result: "saved",
-    outcome: "failed",
-  });
+  expect(outcome).toBe("failed");
   expect(localTitles()).toEqual([first.video.title]);
 });
 
@@ -559,7 +547,7 @@ test("a save that finds the browser unlinked stores management access as without
   const saving = librarySync.save({ recap: first, management });
   librarySync.disconnect();
 
-  expect((await saving).result).toBe("saved");
+  expect(await saving).toBe("local");
   expect(entries()[0].management).toEqual(management);
 });
 
@@ -624,68 +612,73 @@ test.each(["creating", "joining"])(
   },
 );
 
-test.each(["already local", "found by the refresh"])(
-  "saving management access for a recap %s online does not add it",
-  async (where) => {
-    const pairing = await createGroup();
-    await useDevice("B");
-    await join(pairing);
-    await useDevice("A");
-    await librarySync.save({ recap: first });
-    await useDevice("B");
-    if (where === "already local") {
-      await refresh();
-      open(adminPath);
-    } else {
-      const release = service.hold();
-      open(adminPath);
-      await saveFromPage();
-      release();
-      await screen.findByText(/The online copy was kept/);
-      expect(screen.queryByText(/administrator access saved/)).toBeNull();
-    }
+test("an identical recap visible in a connected library does not offer to save management access", async () => {
+  await createGroup();
+  await librarySync.save({ recap: first });
+  open(adminPath);
+  await options();
+  expect(
+    screen.getByText(/Management access from this link is not saved/),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: "Save administrator access" }),
+  ).toBeNull();
+  expect(entries()[0].management).toBeUndefined();
+});
 
-    await options();
-    expect(
-      screen.getByText(/Management access from this link is not saved/),
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole("button", { name: "Save administrator access" }),
-    ).toBeNull();
-    expect(entries()[0].management).toBeUndefined();
-
-    await clickWhenEnabled("Remove from saved");
-    await screen.findByText(/Removed from your synced library/);
-    await options();
-    await clickWhenEnabled("Save in this browser");
-    await screen.findByText(
-      "Recap and administrator access saved in this browser.",
-    );
-    expect(entries()[0].management).toEqual(management);
-
-    await useDevice("A");
-    await refresh();
-    expect(entries()[0].management).toEqual(management);
-  },
-);
-
-test("an offline attempt does not add management access that would be sent later", async () => {
+test("an offline save keeps management access for the next upload", async () => {
   await createGroup();
   await librarySync.save({ recap: first });
   service.goOffline();
 
-  const outcome = await librarySync.save({ recap: first, management });
-  expect(outcome.result).toBe("kept");
-  expect(entries()[0].management).toBeUndefined();
+  expect(await librarySync.save({ recap: first, management })).toBe("failed");
+  expect(entries()[0].management).toEqual(management);
 
   service.goOnline();
   await librarySync.save({ recap: second });
-  expect((await onlineEntries()).every((entry) => !entry.management)).toBe(
-    true,
-  );
+  expect(
+    (await onlineEntries()).find(
+      (entry) => entry.recap.video.id === first.video.id,
+    )?.management,
+  ).toEqual(management);
 });
 
-test("a different online copy stays until the replacement is confirmed", async () => {
+test.each([false, true])(
+  "a save replaces an unseen concurrent recap after a conflict (incoming management: %s)",
+  async (withManagement) => {
+    const pairing = await createGroup();
+    await useDevice("B");
+    await join(pairing);
+    await useDevice("A");
+    await librarySync.save({
+      recap: { ...first, abstract: "From A" },
+      management,
+    });
+
+    await useDevice("B");
+    const newManagement = { ...management, ownerSecret: "x".repeat(43) };
+    service.requests.length = 0;
+    expect(
+      await librarySync.save({
+        recap: first,
+        ...(withManagement ? { management: newManagement } : {}),
+      }),
+    ).toBe("synced");
+    expect(service.requests).toEqual([
+      "PUT library",
+      "GET library",
+      "PUT library",
+    ]);
+    const [entry] = await onlineEntries();
+    expect(entry.recap).toEqual(first);
+    expect(entry.management).toEqual(
+      withManagement ? newManagement : management,
+    );
+    expect(entries()[0].managementMatchesRecap).toBe(withManagement);
+  },
+);
+
+test("a recap not visible at the click is replaced without another confirmation", async () => {
   const pairing = await createGroup();
   await useDevice("B");
   await join(pairing);
@@ -697,12 +690,27 @@ test("a different online copy stays until the replacement is confirmed", async (
   open(source.url);
   await saveFromPage();
   release();
-  await screen.findByRole("button", { name: "Replace saved recap" });
-  expect((await onlineEntries())[0].recap.abstract).toBe("From A");
-
-  await clickWhenEnabled("Replace saved recap");
   await screen.findByText("Recap saved in this browser.");
-  expect((await onlineEntries())[0].recap.abstract).toBe(first.abstract);
+  expect(
+    screen.queryByRole("button", { name: "Replace saved recap" }),
+  ).toBeNull();
+  expect((await onlineEntries())[0].recap).toEqual(first);
+});
+
+test("a conflict replaces locally retained credentials with the online copy's credentials", async () => {
+  local().save({ recap: first, management });
+  const pairing = await createGroup();
+  await useDevice("B");
+  await join(pairing);
+  const onlineManagement = { ...management, ownerSecret: "x".repeat(43) };
+  await librarySync.save({ recap: first, management: onlineManagement });
+
+  await useDevice("A");
+  expect(
+    await librarySync.save({ recap: { ...first, abstract: "Replacement" } }),
+  ).toBe("synced");
+  expect(entries()[0].management).toEqual(onlineManagement);
+  expect((await onlineEntries())[0].management).toEqual(onlineManagement);
 });
 
 test("the first browser to return after expiry uploads its copy", async () => {

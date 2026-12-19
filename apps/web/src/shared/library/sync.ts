@@ -5,7 +5,6 @@ import {
 } from "@commonplace/video-util";
 import { z } from "zod";
 import {
-  sameRecap,
   savedRecapSchema,
   type LibraryStorage,
   type WebRecap,
@@ -90,22 +89,8 @@ export class LibrarySync {
     return this.pendingRefresh;
   }
 
-  save(input: WebRecap, replace = false) {
-    return this.change(() => {
-      const existing = this.library
-        .read()
-        .find((entry) => entry.recap.video.id === input.recap.video.id);
-      if (
-        this.readState() &&
-        !replace &&
-        existing &&
-        sameRecap(existing.recap, input.recap)
-      ) {
-        return "kept";
-      }
-
-      return this.library.save(input, replace);
-    });
+  save(input: WebRecap) {
+    return this.change(() => this.library.save(input));
   }
 
   remove(videoId: string) {
@@ -133,11 +118,7 @@ export class LibrarySync {
       try {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
           // The recap may have been removed meanwhile, for example by a newer online copy: there is nothing to report.
-          if (
-            !this.library
-              .read()
-              .some((entry) => entry.recap.video.id === videoId)
-          ) {
+          if (!this.library.exists(videoId)) {
             return;
           }
 
@@ -227,46 +208,39 @@ export class LibrarySync {
     return "connected";
   }
 
-  private change<T>(apply: () => T) {
+  private change(apply: () => void) {
     return navigator.locks.request(
       LOCK_NAME,
-      async (): Promise<{ result: T; outcome: SyncOutcome }> => {
+      async (): Promise<SyncOutcome> => {
         // Apply the change locally; without a pairing that is all.
-        let result = apply();
+        apply();
         const pairing = this.readState()?.pairing;
         if (!pairing) {
-          return { result, outcome: "local" };
+          return "local";
         }
 
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-          // A replacement waits for the user's confirmation.
-          if (result === "replacement-required") {
-            return { result, outcome: "local" };
-          }
-
           try {
             // Send the library as the next version.
             const { libraryVersion } = this.storedState(pairing);
             if (await this.pushLibrary(pairing, libraryVersion + 1)) {
-              return { result, outcome: "synced" };
+              return "synced";
             }
 
             // Another device wrote first: take its newer online copy.
             await this.pullLibrary(pairing);
           } catch (error) {
             logFailure("change not sent", error);
-            return {
-              result,
-              outcome:
-                error instanceof PayloadTooLargeError ? "too-large" : "failed",
-            };
+            return error instanceof PayloadTooLargeError
+              ? "too-large"
+              : "failed";
           }
 
           // Apply the change to that copy, even if there are no uploads left.
-          result = apply();
+          apply();
         }
 
-        return { result, outcome: "failed" };
+        return "failed";
       },
     );
   }
