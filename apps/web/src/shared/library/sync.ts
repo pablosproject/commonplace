@@ -137,6 +137,7 @@ export class LibrarySync {
 
       try {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+          // The recap may have been removed meanwhile, for example by a newer online copy: there is nothing to report.
           if (
             !this.library
               .read()
@@ -151,6 +152,7 @@ export class LibrarySync {
             return;
           }
 
+          // Another device wrote first: take its newer online copy, then store and send the position again.
           await this.update(pairing);
         }
       } catch (error) {
@@ -191,10 +193,12 @@ export class LibrarySync {
       invitation ?? `${generateEncryptionKey()}.${generateEncryptionKey()}`;
     pairingSchema.parse(pairing);
 
+    // A new group starts from an empty online library; an invitation must find an existing one.
     let online: z.infer<typeof syncLibrarySchema>["entries"] | undefined =
       invitation === undefined ? [] : undefined;
     let libraryVersion = 0;
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      // Read the online library; none means the invitation has no group (never created or expired).
       if (!online) {
         const remote = await readPart("library", syncLibrarySchema, pairing, 0);
         if (remote.status !== "found") {
@@ -205,12 +209,14 @@ export class LibrarySync {
         libraryVersion = remote.version;
       }
 
+      // Merge by video: the online entry wins over the local one.
       const local = this.localEntries();
       const merged = [
         ...new Map(
           [...local, ...online].map((entry) => [entry.recap.video.id, entry]),
         ).values(),
       ];
+      // A rejected write means another device wrote first: read again and retry.
       libraryVersion++;
       const accepted = await writePart("library", pairing, libraryVersion, {
         v: 1,
@@ -221,10 +227,12 @@ export class LibrarySync {
         continue;
       }
 
+      // The local library may have changed during the upload: merge again.
       if (JSON.stringify(this.localEntries()) !== JSON.stringify(local)) {
         continue;
       }
 
+      // Store the state first, then replace the entries; undo the state if that fails.
       this.writeState({ pairing, libraryVersion, progressVersion: 0 });
       try {
         this.library.replaceEntries(merged);
@@ -233,6 +241,7 @@ export class LibrarySync {
         throw error;
       }
 
+      // Positions can be synced later: a failure here does not fail the pairing.
       try {
         await this.refreshProgress(pairing);
       } catch (error) {
@@ -255,6 +264,7 @@ export class LibrarySync {
         }
 
         for (let attempt = 1; ; attempt++) {
+          // Get the latest online copy; if that fails, the change stays local and is returned as unsent.
           let unsent: Unsent | undefined;
           try {
             await this.update(pairing);
@@ -262,11 +272,13 @@ export class LibrarySync {
             unsent = this.unsentReason(pairing, error);
           }
 
+          // Apply the change locally; a replacement waits for the user's confirmation.
           const result = apply(!unsent);
           if (result === "replacement-required" || unsent) {
             return { result, unsent };
           }
 
+          // Send it as the next version; a rejection means another device wrote first.
           try {
             const { libraryVersion } = this.storedState(pairing);
             if (await this.sendLibrary(pairing, libraryVersion + 1)) {
@@ -276,6 +288,7 @@ export class LibrarySync {
             return { result, unsent: this.unsentReason(pairing, error) };
           }
 
+          // After the last attempt, give up and return the change as unsent.
           if (attempt === ATTEMPTS) {
             return { result, unsent: "failed" };
           }
@@ -311,18 +324,21 @@ export class LibrarySync {
         pairing,
         libraryVersion,
       );
+      // The browser may have been unlinked during the network read.
       this.storedState(pairing);
 
       if (remote.status === "unchanged") {
         return;
       }
 
+      // A newer online copy wins: it replaces the local library.
       if (remote.status === "found" && remote.version > libraryVersion) {
         this.library.replaceEntries(remote.value.entries);
         this.advance(pairing, { libraryVersion: remote.version });
         return;
       }
 
+      // The online copy is absent (for example expired) or not newer: upload the local one again.
       if (await this.sendLibrary(pairing, libraryVersion)) {
         return;
       }
@@ -340,6 +356,7 @@ export class LibrarySync {
         pairing,
         progressVersion,
       );
+      // The browser may have been unlinked during the network read.
       this.storedState(pairing);
 
       if (remote.status === "unchanged") {
@@ -349,14 +366,17 @@ export class LibrarySync {
       let version = progressVersion || 1;
       if (remote.status === "found" && remote.version > progressVersion) {
         this.library.setPositions(remote.value.positions);
+        // A newer online copy wins, once this browser has synced before.
         if (progressVersion > 0) {
           this.advance(pairing, { progressVersion: remote.version });
           return;
         }
 
+        // Version 0 is the first sync after pairing: take the online positions, then upload the union with the local ones.
         version = remote.version + 1;
       }
 
+      // The online copy is absent (for example expired) or not newer: upload the local positions again.
       if (await this.sendProgress(pairing, version)) {
         return;
       }

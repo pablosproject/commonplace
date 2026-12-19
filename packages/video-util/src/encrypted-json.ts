@@ -18,6 +18,8 @@ export function generateEncryptionKey() {
   return toBase64Url(crypto.getRandomValues(new Uint8Array(KEY_BYTES)));
 }
 
+// value → JSON → deflate → AES-256-GCM → [12-byte IV | ciphertext + 16-byte tag] → base64url
+// The IV is random for every encryption.
 export async function encryptJson(
   value: unknown,
   key: string,
@@ -40,6 +42,8 @@ export async function encryptJson(
   return toBase64Url(data);
 }
 
+// base64url → [IV | ciphertext + tag] → AES-256-GCM → inflate → JSON → value
+// A wrong key or altered data is rejected: the authentication tag does not match.
 export async function decryptJson(
   data: string,
   key: string,
