@@ -12,6 +12,10 @@ export function syncLog(event: string, facts: Record<string, unknown> = {}) {
 }
 
 function enabled() {
+  if (import.meta.env.VITE_SYNC_LOG === "1") {
+    return true;
+  }
+
   try {
     return window.localStorage.getItem(DEBUG_KEY) === "1";
   } catch {

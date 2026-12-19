@@ -123,7 +123,7 @@ The online copy is deleted 30 days after its last write, by an R2 lifecycle rule
 
 ## Debugging
 
-Run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console, and `localStorage.removeItem("commonplace.debug.sync")` to stop. It works in any build. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
+Logging is already on in `npm run dev:worker`, which builds with `VITE_SYNC_LOG=1`. In any other build, run `localStorage.setItem("commonplace.debug.sync", "1")` in the browser console, and `localStorage.removeItem("commonplace.debug.sync")` to stop. Removing that setting does not silence a `VITE_SYNC_LOG=1` build. Events are logged with `console.debug` and the `[sync]` prefix, so show the **Verbose** level in DevTools. They cover reads, uploads (part, version, size, status), failures and unlinking, never secrets or recap content.
 
 ## Where the code lives
 

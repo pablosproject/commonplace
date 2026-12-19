@@ -15,6 +15,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.stubEnv("VITE_SYNC_LOG", "");
 });
 
 async function connectWithOneRecap() {
@@ -30,6 +31,15 @@ test("logging is silent by default", async () => {
   await connectWithOneRecap();
 
   expect(debug).not.toHaveBeenCalled();
+});
+
+test("a build with VITE_SYNC_LOG=1 logs without any browser setting", async () => {
+  vi.stubEnv("VITE_SYNC_LOG", "1");
+  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
+
+  await connectWithOneRecap();
+
+  expect(debug).toHaveBeenCalledWith("[sync] upload", expect.any(String));
 });
 
 test("when enabled, an upload logs its part and outcome without secrets", async () => {
