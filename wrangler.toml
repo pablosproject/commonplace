@@ -39,9 +39,13 @@ period = 60
 directory = "apps/web/public"
 binding = "ASSETS"
 
-[[env.dev.r2_buckets]]
-binding = "LIBRARY_SYNC"
-bucket_name = "commonplace-library-sync-local"
+[[env.dev.durable_objects.bindings]]
+name = "LIBRARY_SYNC"
+class_name = "SyncGroup"
+
+[[env.dev.migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncGroup"]
 
 [[env.dev.kv_namespaces]]
 binding = "SHORT_LINKS"
@@ -61,4 +65,12 @@ namespace_id = "1002"
 
 [env.dev.ratelimits.simple]
 limit = 1000
+period = 60
+
+[[env.dev.ratelimits]]
+name = "SYNC_WRITE_LIMITER"
+namespace_id = "1003"
+
+[env.dev.ratelimits.simple]
+limit = 20
 period = 60

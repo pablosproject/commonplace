@@ -6,24 +6,28 @@ import {
   type SyncPart,
 } from "@commonplace/video-util";
 import { createTestHarness } from "wrangler";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { SyncGroup } from "./expiryWorker";
 import {
   expectApiHeaders,
   randomIp,
-  server as serverWithoutBucket,
+  server as serverWithoutSync,
   sha256Hex,
 } from "./harness";
 
 const server = createTestHarness({
   workers: [{ configPath: "../../wrangler.toml", env: "dev" }],
 });
+const expiryServer = createTestHarness({
+  workers: [{ configPath: "tests/wrangler.expiry.toml" }],
+});
 
 beforeAll(async () => {
-  await server.listen();
+  await Promise.all([server.listen(), expiryServer.listen()]);
 });
 
 afterAll(async () => {
-  await server.close();
+  await Promise.all([server.close(), expiryServer.close()]);
 });
 
 describe.each(SYNC_PARTS)("GET and PUT %s", (part) => {
@@ -202,19 +206,14 @@ describe("sync storage", () => {
       version: 2,
       data: sealed("library"),
     });
+  });
 
-    const { LIBRARY_SYNC } = await server
-      .getWorker<Cloudflare.DevEnv>()
-      .getEnv();
-    const hash = Buffer.from(sha256Hex(first), "hex").toString("base64url");
-    const { objects } = await LIBRARY_SYNC.list({ prefix: `v1/${hash}/` });
-    expect(objects.map((object) => object.key)).toEqual([
-      `v1/${hash}/library`,
-      `v1/${hash}/progress`,
-    ]);
-    const object = await LIBRARY_SYNC.get(`v1/${hash}/library`);
-    expect(await object?.text()).toBe(sealed("library"));
-    expect(object?.customMetadata).toEqual({ version: "2" });
+  it("stores nothing when an unknown group is read", async () => {
+    const key = newKey();
+
+    expect((await get(key, "library")).status).toBe(204);
+
+    expect(await tables(server, key)).toEqual(["__miniflare_do_name"]);
   });
 
   it("has no other parts", async () => {
@@ -226,7 +225,109 @@ describe("sync storage", () => {
   });
 });
 
-describe("without the R2 binding", () => {
+describe("expiry", () => {
+  const retention = 30 * 24 * 60 * 60 * 1000;
+
+  it("moves 30 days past the last accepted write of either part", async () => {
+    const key = newKey();
+    const group = await expiringGroup(key);
+
+    const before = Date.now();
+    await put(key, "library", { version: 1, data: sealed("a") }, expiryServer);
+    const first = (await group.alarmTime()) ?? 0;
+    expect(first).toBeGreaterThanOrEqual(before + retention);
+    expect(first).toBeLessThanOrEqual(Date.now() + retention);
+
+    await get(key, "library", undefined, expiryServer);
+    const refused = await put(
+      key,
+      "library",
+      { version: 1, data: sealed("b") },
+      expiryServer,
+    );
+    expect(refused.status).toBe(409);
+    expect(await group.alarmTime()).toBe(first);
+
+    let previous = first;
+    for (const [part, version] of [
+      ["progress", 1],
+      ["library", 2],
+    ] as const) {
+      await vi.waitFor(() =>
+        expect(Date.now()).toBeGreaterThan(previous - retention),
+      );
+      await put(key, part, { version, data: sealed("c") }, expiryServer);
+      const next = (await group.alarmTime()) ?? 0;
+      expect(next).toBeGreaterThan(previous);
+      previous = next;
+    }
+  });
+
+  it("deletes everything when the alarm fires", async () => {
+    const key = newKey();
+    const group = await expiringGroup(key);
+    for (const part of SYNC_PARTS) {
+      await put(key, part, { version: 4, data: sealed(part) }, expiryServer);
+    }
+
+    await group.expireNow();
+
+    await vi.waitFor(async () => {
+      for (const part of SYNC_PARTS) {
+        const response = await get(key, part, 4, expiryServer);
+        expect(response.status).toBe(204);
+      }
+    });
+    expect(await tables(expiryServer, key)).toEqual([]);
+    expect(await group.alarmTime()).toBeNull();
+
+    const again = await put(
+      key,
+      "library",
+      { version: 1, data: sealed("new") },
+      expiryServer,
+    );
+    expect(again.status).toBe(204);
+  });
+});
+
+describe("write limit", () => {
+  it("refuses the 21st write from one IP and still answers reads", async () => {
+    const key = newKey();
+    const ip = randomIp();
+    const statuses: number[] = [];
+
+    for (let version = 1; version <= 21; version++) {
+      const response = await put(
+        key,
+        "progress",
+        { version, data: sealed("position") },
+        server,
+        ip,
+      );
+      statuses.push(response.status);
+    }
+
+    expect(statuses).toEqual([...Array<number>(20).fill(204), 429]);
+    const read = await server.fetch(`${SYNC_PATH}/progress`, {
+      headers: { Authorization: `Bearer ${key}`, "CF-Connecting-IP": ip },
+    });
+    expect(read.status).toBe(200);
+  });
+});
+
+describe("without the sync binding", () => {
+  it("answers 404 to writes", async () => {
+    const response = await put(
+      newKey(),
+      "library",
+      { version: 1, data: sealed("a") },
+      serverWithoutSync,
+    );
+
+    expect(response.status).toBe(404);
+  });
+
   it("answers 404, then 429 once the read limit is reached", async () => {
     const headers = {
       Authorization: `Bearer ${newKey()}`,
@@ -235,7 +336,7 @@ describe("without the R2 binding", () => {
     const statuses: number[] = [];
 
     for (let request = 0; request < 31; request++) {
-      const response = await serverWithoutBucket.fetch(`${SYNC_PATH}/library`, {
+      const response = await serverWithoutSync.fetch(`${SYNC_PATH}/library`, {
         headers,
       });
       statuses.push(response.status);
@@ -253,8 +354,8 @@ function sealed(label: string) {
   return Buffer.from(label.padEnd(48)).toString("base64url");
 }
 
-function get(key: string, part: SyncPart, known?: number) {
-  return server.fetch(`${SYNC_PATH}/${part}`, {
+function get(key: string, part: SyncPart, known?: number, target = server) {
+  return target.fetch(`${SYNC_PATH}/${part}`, {
     headers: {
       Authorization: `Bearer ${key}`,
       ...(known === undefined ? {} : { "If-None-Match": `"${known}"` }),
@@ -262,12 +363,19 @@ function get(key: string, part: SyncPart, known?: number) {
   });
 }
 
-function put(key: string, part: SyncPart, body: unknown) {
-  return server.fetch(`${SYNC_PATH}/${part}`, {
+function put(
+  key: string,
+  part: SyncPart,
+  body: unknown,
+  target = server,
+  ip = randomIp(),
+) {
+  return target.fetch(`${SYNC_PATH}/${part}`, {
     method: "PUT",
     headers: {
       Authorization: `Bearer ${key}`,
       "Content-Type": "application/json",
+      "CF-Connecting-IP": ip,
     },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
@@ -275,4 +383,27 @@ function put(key: string, part: SyncPart, body: unknown) {
 
 async function stored(key: string, part: SyncPart) {
   return (await get(key, part)).json();
+}
+
+function groupName(key: string) {
+  return Buffer.from(sha256Hex(key), "hex").toString("base64url");
+}
+
+async function expiringGroup(key: string) {
+  const { LIBRARY_SYNC } = await expiryServer
+    .getWorker<{ LIBRARY_SYNC: DurableObjectNamespace<SyncGroup> }>()
+    .getEnv();
+
+  return LIBRARY_SYNC.getByName(groupName(key));
+}
+
+async function tables(target: typeof server, key: string) {
+  const storage = await target
+    .getWorker<Cloudflare.DevEnv>()
+    .getDurableObjectStorage("LIBRARY_SYNC", { name: groupName(key) });
+  const rows = await storage.exec(
+    "SELECT name FROM sqlite_master WHERE type = 'table'",
+  );
+
+  return rows.map((row) => row.name);
 }
