@@ -1,4 +1,3 @@
-import { syncSecretSchema } from "@commonplace/video-util";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
@@ -7,6 +6,7 @@ import {
   Button,
   ErrorNotice,
 } from "../../shared/library/Library.styles";
+import { isValidPairing } from "../../shared/library/sync";
 import {
   librarySync,
   useLibrary,
@@ -20,10 +20,7 @@ export function PairingPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const invitation = location.hash.slice("#sync=".length);
-  const keys = invitation.split(".");
-  const valid =
-    keys.length === 2 &&
-    keys.every((key) => syncSecretSchema.safeParse(key).success);
+  const valid = isValidPairing(invitation);
   const { pairing } = useLibrarySync();
   const { entries } = useLibrary();
   const [connecting, setConnecting] = useState(false);

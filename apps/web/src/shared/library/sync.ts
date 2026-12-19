@@ -54,6 +54,10 @@ export type SyncSnapshot = {
 
 export const librarySyncEnabled = import.meta.env.VITE_LIBRARY_SYNC === "1";
 
+export function isValidPairing(value: string) {
+  return pairingSchema.safeParse(value).success;
+}
+
 export class LibrarySync {
   private snapshot: SyncSnapshot;
   private listeners = new Set<() => void>();
