@@ -1,4 +1,4 @@
-import type { SyncPart, syncRecordSchema } from "@commonplace/video-util";
+import type { SyncDataset, syncRecordSchema } from "@commonplace/video-util";
 import { DurableObject } from "cloudflare:workers";
 import type { z } from "zod";
 
@@ -8,11 +8,11 @@ const EXPIRY_RETRY_MS = 24 * 60 * 60 * 1000;
 type SyncRecord = z.infer<typeof syncRecordSchema>;
 
 export class SyncGroup extends DurableObject<Env> {
-  read(part: SyncPart) {
+  read(part: SyncDataset) {
     return this.ctx.storage.kv.get<SyncRecord>(part);
   }
 
-  write(part: SyncPart, record: SyncRecord) {
+  write(part: SyncDataset, record: SyncRecord) {
     // The transaction stores the record and its expiry together or not at all;
     // no other await inside it lets a write intervene after the version check.
     return this.ctx.storage.transaction(async () => {

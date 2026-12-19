@@ -7,7 +7,7 @@ import {
   SYNC_PATH,
   syncRecordSchema,
   syncSecretSchema,
-  type SyncPart,
+  type SyncDataset,
 } from "@commonplace/video-util";
 import { z } from "zod";
 import {
@@ -479,7 +479,7 @@ function pairingKeys(pairing: string) {
 }
 
 async function readPart<T>(
-  part: SyncPart,
+  part: SyncDataset,
   schema: z.ZodType<T>,
   pairing: string,
   version: number,
@@ -510,7 +510,7 @@ async function readPart<T>(
 }
 
 async function writePart(
-  part: SyncPart,
+  part: SyncDataset,
   pairing: string,
   version: number,
   value: unknown,
@@ -546,7 +546,7 @@ async function writePart(
 }
 
 function requestPart(
-  part: SyncPart,
+  part: SyncDataset,
   pairing: string,
   init: RequestInit & { headers: Record<string, string> },
 ) {

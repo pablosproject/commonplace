@@ -1,10 +1,10 @@
 import {
   SYNC_MAX_BODY_BYTES,
-  SYNC_PARTS,
+  SYNC_DATASETS,
   syncRecordSchema,
   syncSecretSchema,
   toBase64Url,
-  type SyncPart,
+  type SyncDataset,
 } from "@commonplace/video-util";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -14,13 +14,13 @@ import { rateLimit } from "./rateLimit";
 import { sha256 } from "./sha256";
 import type { SyncGroup } from "./syncGroup";
 
-const PART_ROUTE = `/:part{${SYNC_PARTS.join("|")}}`;
+const PART_ROUTE = `/:part{${SYNC_DATASETS.join("|")}}`;
 const versionTagSchema = z.string().regex(/^"(0|[1-9]\d*)"$/);
 const invalidRequest = { error: "Invalid request" };
 
 type SyncEnv = {
   Bindings: Env;
-  Variables: { group: DurableObjectStub<SyncGroup>; part: SyncPart };
+  Variables: { group: DurableObjectStub<SyncGroup>; part: SyncDataset };
 };
 
 const authorizeGroup = createMiddleware<SyncEnv>(async (c, next) => {
@@ -39,7 +39,7 @@ const authorizeGroup = createMiddleware<SyncEnv>(async (c, next) => {
 
   const group = toBase64Url(await sha256(pairingKey.data));
   c.set("group", groups.getByName(group));
-  c.set("part", c.req.param("part") as SyncPart);
+  c.set("part", c.req.param("part") as SyncDataset);
 
   return next();
 });

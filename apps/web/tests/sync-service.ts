@@ -1,6 +1,6 @@
 import { Blob } from "node:buffer";
 import { webcrypto } from "node:crypto";
-import { SYNC_MAX_BODY_BYTES, type SyncPart } from "@commonplace/video-util";
+import { SYNC_MAX_BODY_BYTES, type SyncDataset } from "@commonplace/video-util";
 import { vi } from "vitest";
 
 export function syncService() {
@@ -17,7 +17,7 @@ export function syncService() {
     "fetch",
     vi.fn(async (path: string, init: RequestInit) => {
       const method = init.method ?? "GET";
-      const part = path.slice(path.lastIndexOf("/") + 1) as SyncPart;
+      const part = path.slice(path.lastIndexOf("/") + 1) as SyncDataset;
       const request = `${method} ${part}`;
       requests.push(request);
       await held;
@@ -75,17 +75,17 @@ export function syncService() {
     beforeNext(request: string, write: () => unknown) {
       competing.set(request, write);
     },
-    expire(part: SyncPart) {
+    expire(part: SyncDataset) {
       for (const key of objects.keys()) {
         if (key.endsWith(`/${part}`)) {
           objects.delete(key);
         }
       }
     },
-    object(part: SyncPart) {
+    object(part: SyncDataset) {
       return [...objects].find(([key]) => key.endsWith(`/${part}`))?.[1];
     },
-    bump(part: SyncPart) {
+    bump(part: SyncDataset) {
       for (const [key, object] of objects) {
         if (key.endsWith(`/${part}`)) {
           objects.set(key, { ...object, version: object.version + 1 });

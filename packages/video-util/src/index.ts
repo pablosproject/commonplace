@@ -7,12 +7,12 @@ export {
 } from "./encrypted-json.js";
 export {
   SYNC_MAX_BODY_BYTES,
-  SYNC_PARTS,
+  SYNC_DATASETS,
   SYNC_PATH,
   SYNC_RESOURCE,
   syncRecordSchema,
   syncSecretSchema,
-  type SyncPart,
+  type SyncDataset,
 } from "./library-sync.js";
 export {
   parseRecap,

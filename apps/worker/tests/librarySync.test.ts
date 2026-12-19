@@ -1,9 +1,9 @@
 import {
   SYNC_MAX_BODY_BYTES,
-  SYNC_PARTS,
+  SYNC_DATASETS,
   SYNC_PATH,
   toBase64Url,
-  type SyncPart,
+  type SyncDataset,
 } from "@commonplace/video-util";
 import { createTestHarness } from "wrangler";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -30,7 +30,7 @@ afterAll(async () => {
   await Promise.all([server.close(), expiryServer.close()]);
 });
 
-describe.each(SYNC_PARTS)("GET and PUT %s", (part) => {
+describe.each(SYNC_DATASETS)("GET and PUT %s", (part) => {
   it("answers 204 when nothing is stored", async () => {
     const response = await get(newKey(), part, 1);
 
@@ -266,14 +266,14 @@ describe("expiry", () => {
   it("deletes everything when the alarm fires", async () => {
     const key = newKey();
     const group = await expiringGroup(key);
-    for (const part of SYNC_PARTS) {
+    for (const part of SYNC_DATASETS) {
       await put(key, part, { version: 4, data: sealed(part) }, expiryServer);
     }
 
     await group.expireNow();
 
     await vi.waitFor(async () => {
-      for (const part of SYNC_PARTS) {
+      for (const part of SYNC_DATASETS) {
         const response = await get(key, part, 4, expiryServer);
         expect(response.status).toBe(204);
       }
@@ -395,7 +395,7 @@ function sealed(label: string) {
   return Buffer.from(label.padEnd(48)).toString("base64url");
 }
 
-function get(key: string, part: SyncPart, known?: number, target = server) {
+function get(key: string, part: SyncDataset, known?: number, target = server) {
   return target.fetch(`${SYNC_PATH}/${part}`, {
     headers: {
       Authorization: `Bearer ${key}`,
@@ -406,7 +406,7 @@ function get(key: string, part: SyncPart, known?: number, target = server) {
 
 function put(
   key: string,
-  part: SyncPart,
+  part: SyncDataset,
   body: unknown,
   target = server,
   ip = randomIp(),
@@ -422,7 +422,7 @@ function put(
   });
 }
 
-async function stored(key: string, part: SyncPart) {
+async function stored(key: string, part: SyncDataset) {
   return (await get(key, part)).json();
 }
 
