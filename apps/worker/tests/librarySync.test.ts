@@ -10,24 +10,40 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SyncGroup } from "./expiryWorker";
 import {
   expectApiHeaders,
+  newId,
   randomIp,
-  server as serverWithoutSync,
+  server,
   sha256Hex,
 } from "./harness";
 
-const server = createTestHarness({
-  workers: [{ configPath: "../../wrangler.toml", env: "dev" }],
+const serverWithoutSync = createTestHarness({
+  workers: [
+    {
+      config: {
+        name: "commonplace-without-sync-test",
+        main: "src/index.ts",
+        compatibility_date: "2026-11-01",
+        ratelimits: [
+          {
+            name: "READ_LIMITER",
+            namespace_id: "1002",
+            simple: { limit: 30, period: 60 },
+          },
+        ],
+      },
+    },
+  ],
 });
 const expiryServer = createTestHarness({
   workers: [{ configPath: "tests/wrangler.expiry.toml" }],
 });
 
 beforeAll(async () => {
-  await Promise.all([server.listen(), expiryServer.listen()]);
+  await Promise.all([serverWithoutSync.listen(), expiryServer.listen()]);
 });
 
 afterAll(async () => {
-  await Promise.all([server.close(), expiryServer.close()]);
+  await Promise.all([serverWithoutSync.close(), expiryServer.close()]);
 });
 
 describe.each(SYNC_DATASETS)("GET and PUT %s", (dataset) => {
@@ -153,7 +169,11 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (dataset) => {
     }
     for (const tag of ["1", '"01"', '"a"', "*", 'W/"1"']) {
       const response = await server.fetch(`${SYNC_PATH}/${dataset}`, {
-        headers: { Authorization: `Bearer ${key}`, "If-None-Match": tag },
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "If-None-Match": tag,
+          "CF-Connecting-IP": randomIp(),
+        },
       });
       expect(response.status).toBe(400);
     }
@@ -169,7 +189,10 @@ describe.each(SYNC_DATASETS)("GET and PUT %s", (dataset) => {
       `Bearer ${"!".repeat(43)}`,
     ]) {
       const response = await server.fetch(`${SYNC_PATH}/${dataset}`, {
-        headers: authorization ? { Authorization: authorization } : {},
+        headers: {
+          ...(authorization ? { Authorization: authorization } : {}),
+          "CF-Connecting-IP": randomIp(),
+        },
       });
       expect(response.status).toBe(401);
       expectApiHeaders(response);
@@ -252,7 +275,10 @@ describe("sync storage", () => {
 
   it("has no other datasets", async () => {
     const response = await server.fetch(`${SYNC_PATH}/settings`, {
-      headers: { Authorization: `Bearer ${newKey()}` },
+      headers: {
+        Authorization: `Bearer ${newKey()}`,
+        "CF-Connecting-IP": randomIp(),
+      },
     });
 
     expect(response.status).toBe(404);
@@ -396,6 +422,25 @@ describe("write limit", () => {
   });
 });
 
+describe("read limit", () => {
+  it("shares the 30 reads per IP with short links, even without authorization", async () => {
+    const headers = { "CF-Connecting-IP": randomIp() };
+
+    for (let request = 0; request < 30; request++) {
+      const response = await server.fetch(`${SYNC_PATH}/library`, { headers });
+      expect(response.status).toBe(401);
+      expectApiHeaders(response);
+    }
+
+    for (const path of [`${SYNC_PATH}/library`, `/api/r/${newId()}`]) {
+      const response = await server.fetch(path, { headers });
+      expect(response.status).toBe(429);
+      expect(response.headers.get("Retry-After")).toBe("60");
+      expectApiHeaders(response);
+    }
+  });
+});
+
 describe("without the sync binding", () => {
   it("answers 404 to writes", async () => {
     const response = await put(
@@ -443,6 +488,7 @@ function get(
   return target.fetch(`${SYNC_PATH}/${dataset}`, {
     headers: {
       Authorization: `Bearer ${key}`,
+      "CF-Connecting-IP": randomIp(),
       ...(known === undefined ? {} : { "If-None-Match": `"${known}"` }),
     },
   });
