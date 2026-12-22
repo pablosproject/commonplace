@@ -6,18 +6,36 @@ import {
   Actions,
   Button,
   ErrorNotice,
+  Hint,
 } from "../../shared/library/Library.styles";
 import {
   SyncBanner,
+  SyncGlyph,
+  SyncIcon,
   useSyncPresentation,
 } from "../../shared/library/SyncStatus";
-import { librarySync } from "../../shared/library/useLibrary";
+import { librarySync, useLibrarySync } from "../../shared/library/useLibrary";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
-import { TopBar } from "../../shared/ui/TopBar";
-import { LibraryMain, PairingField } from "./CollectionPage.styles";
+import { TopBar, TopBarSpacer } from "../../shared/ui/TopBar";
+import { LibraryMain } from "./CollectionPage.styles";
+import {
+  AddDevice,
+  PageTitle,
+  PairingDetails,
+  PairingField,
+  StatusCard,
+} from "./DevicesPage.styles";
+
+const STATUS_TITLES = {
+  unlinked: "This browser is not connected",
+  syncing: "Syncing…",
+  synced: "This browser is synced",
+  error: "This browser is not synced",
+};
 
 export function DevicesPage() {
-  const { pairing, label } = useSyncPresentation();
+  const { pairing } = useLibrarySync();
+  const { status, label, lastSynced } = useSyncPresentation();
   const [revealedPairing, setRevealedPairing] = useState<string>();
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState("");
@@ -85,84 +103,131 @@ export function DevicesPage() {
     <>
       <TopBar>
         <LogoLink />
-        <span style={{ flexGrow: 1 }} />
-        <ThemeSelect />
+        <TopBarSpacer />
+        <SyncIcon />
+        <ThemeSelect compactOnMobile />
       </TopBar>
       <SyncBanner />
       <LibraryMain>
         <Link to="/saved">← Your recaps</Link>
-        <h1>Devices</h1>
-        <p role="status">{label}</p>
-        {pairing ? (
-          <>
+        <PageTitle>Devices</PageTitle>
+        <StatusCard>
+          <SyncGlyph status={status} />
+          <div>
+            <h2 role="status">{STATUS_TITLES[status]}</h2>
             <p>
-              Your saved recaps and playback positions sync across connected
-              browsers.
+              {!pairing
+                ? label
+                : lastSynced
+                  ? `Last synced ${lastSynced}`
+                  : "Not synced yet"}
             </p>
-            <Actions>
-              <Button type="button" onClick={() => void librarySync.refresh()}>
-                Sync now
-              </Button>
-              <Button type="button" onClick={unlink}>
-                Unlink this browser
-              </Button>
+          </div>
+          <Actions>
+            {pairing ? (
+              <>
+                <Button
+                  type="button"
+                  onClick={() => void librarySync.refresh()}
+                >
+                  Sync now
+                </Button>
+                <Button type="button" onClick={unlink}>
+                  Unlink this browser
+                </Button>
+              </>
+            ) : (
               <Button
                 type="button"
-                onClick={() =>
-                  setRevealedPairing(showLink ? undefined : pairing)
-                }
+                data-primary="true"
+                disabled={connecting}
+                onClick={() => void enable()}
               >
-                {showLink ? "Hide pairing link" : "Add a device"}
+                {connecting ? "Connecting…" : "Enable recap sync"}
               </Button>
-            </Actions>
-            <p>
+            )}
+          </Actions>
+        </StatusCard>
+        {error ? <ErrorNotice role="alert">{error}</ErrorNotice> : null}
+        {pairing ? (
+          <>
+            <Hint>
               Unlinking keeps this library. It does not revoke the private link
               or disconnect other browsers.
-            </p>
-            {pairingLink ? (
-              <>
-                <p>
-                  Anyone with this link can read and change your library and
-                  manage your short links.
-                </p>
-                <PairingField>
-                  Private pairing link
-                  <input
-                    readOnly
-                    value={pairingLink}
-                    onFocus={(event) => event.target.select()}
-                  />
-                </PairingField>
-                <p>
-                  <img src={qr} alt="Private pairing QR code" />
-                </p>
-                <Button type="button" onClick={() => void copy()}>
-                  Copy pairing link
-                </Button>
-                {message ? <p role="status">{message}</p> : null}
-              </>
-            ) : null}
+            </Hint>
+            <AddDevice>
+              <h2>Add a device</h2>
+              {pairingLink ? (
+                <>
+                  <PairingDetails>
+                    <img src={qr} alt="Private pairing QR code" />
+                    <div>
+                      <p>
+                        Scan the code with the other device, or open this link
+                        on it.
+                      </p>
+                      <PairingField>
+                        Private pairing link
+                        <input
+                          readOnly
+                          value={pairingLink}
+                          onFocus={(event) => event.target.select()}
+                        />
+                      </PairingField>
+                      <Actions>
+                        <Button
+                          type="button"
+                          data-primary="true"
+                          onClick={() => void copy()}
+                        >
+                          Copy pairing link
+                        </Button>
+                        <Button
+                          type="button"
+                          onClick={() => setRevealedPairing(undefined)}
+                        >
+                          Hide
+                        </Button>
+                      </Actions>
+                      {message ? <p role="status">{message}</p> : null}
+                    </div>
+                  </PairingDetails>
+                  <Hint>
+                    Anyone with this link can read and change your library and
+                    manage your short links. Share it only with your own
+                    devices.
+                  </Hint>
+                </>
+              ) : (
+                <>
+                  <Hint>
+                    Show a private link and QR code to connect another browser.
+                  </Hint>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setMessage("");
+                      setRevealedPairing(pairing);
+                    }}
+                  >
+                    Add a device
+                  </Button>
+                </>
+              )}
+            </AddDevice>
           </>
         ) : (
           <>
-            <p>
-              Connect devices to sync saved recaps and playback positions.
-              Recaps stay in this browser until you enable sync.
-            </p>
-            <p>
+            <Hint>
+              Enable sync to share saved recaps and playback positions with your
+              other devices. Recaps stay in this browser until you do.
+            </Hint>
+            <Hint>
               Sync is not a backup. The online copy expires after 30 days
               without changes.
-            </p>
-            <Button
-              type="button"
-              disabled={connecting}
-              onClick={() => void enable()}
-            >
-              {connecting ? "Connecting…" : "Enable recap sync"}
-            </Button>
+            </Hint>
           </>
         )}
-        {error ? <ErrorNotice role="alert">{error}</ErrorNotice> : null}
       </LibraryMain>
     </>
   );

@@ -443,6 +443,44 @@ test("a player opened before the video was removed cannot write it back", async 
   expect(player.destroy).not.toHaveBeenCalled();
 });
 
+test("the player reports a position as unsent only when its send fails", async () => {
+  await openPlayer();
+  player.play(10);
+  const release = service.hold();
+  player.pause(40);
+  await act(async () => {});
+  expect(librarySync.getSnapshot().syncing).toBe(true);
+  expect(screen.getByText("Position synced")).toBeTruthy();
+  expect(screen.queryByText("Position not synced")).toBeNull();
+  release();
+  await settle();
+  expect(screen.getByText("Position synced")).toBeTruthy();
+
+  service.goOffline();
+  player.play(41);
+  player.pause(60);
+  await settle();
+  expect(screen.getByText("Position not synced")).toBeTruthy();
+  expect(
+    screen.getByRole("link", { name: "Devices: Not synced" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  service.goOnline();
+  await settle();
+  expect(screen.getByText("Position synced")).toBeTruthy();
+  await expectOnlinePosition(60);
+});
+
+test("a recap removed elsewhere stays open without a position status", async () => {
+  await openPlayer();
+  expect(screen.getByText("Position synced")).toBeTruthy();
+  await onOtherDevice((sync) => sync.remove(videoId));
+  await returnToTab();
+  expect(player.destroy).not.toHaveBeenCalled();
+  expect(screen.queryByText(/^Position/)).toBeNull();
+});
+
 async function openPlayer() {
   open(`/saved/${videoId}`);
   await settle();

@@ -21,8 +21,8 @@ const state = vi.hoisted(() => ({
   snapshot: {
     status: "unlinked",
     refreshing: false,
+    syncing: false,
     positionError: false,
-    refreshError: false,
   } as SyncSnapshot,
   refresh: vi.fn(),
 }));
@@ -52,8 +52,8 @@ function show(snapshot: SyncSnapshot) {
 const base: SyncSnapshot = {
   status: "unlinked",
   refreshing: false,
+  syncing: false,
   positionError: false,
-  refreshError: false,
 };
 
 test("unlinked status links to Devices and hides position", () => {
@@ -133,7 +133,12 @@ test("pending library changes offer retry, but an oversized library does not", (
 test("syncing is shown only after a short delay", () => {
   vi.useFakeTimers();
   const view = show({ ...base, pairing: "connected", status: "synced" });
-  state.snapshot = { ...base, pairing: "connected", status: "syncing" };
+  state.snapshot = {
+    ...base,
+    pairing: "connected",
+    status: "synced",
+    syncing: true,
+  };
   view.rerender(
     <MemoryRouter>
       <SyncIcon />
@@ -152,7 +157,6 @@ test("position is hidden for unsaved recaps and refresh errors have no banner", 
     ...base,
     pairing: "connected",
     status: "error",
-    refreshError: true,
   };
   render(
     <MemoryRouter>

@@ -10,7 +10,7 @@ import {
 import { useLibrary, useLibrarySync } from "../../shared/library/useLibrary";
 import { LogoLink, LogoMark, PRODUCT_NAME } from "../../shared/brand/Logo";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
-import { TopBar } from "../../shared/ui/TopBar";
+import { TopBar, TopBarSpacer } from "../../shared/ui/TopBar";
 
 export function LandingPage() {
   const { entries, error } = useLibrary();
@@ -19,9 +19,9 @@ export function LandingPage() {
     <Page>
       <TopBar>
         <LogoLink />
-        <Spacer />
+        <TopBarSpacer />
         <SyncIcon />
-        <ThemeSelect />
+        <ThemeSelect compactOnMobile />
       </TopBar>
       <SyncBanner />
       {entries.length || error || librarySyncEnabled ? (
@@ -137,10 +137,6 @@ const ReturnStrip = styled.aside`
       font-size: 12px;
     }
   }
-`;
-
-const Spacer = styled.div`
-  flex-grow: 1;
 `;
 
 const Hero = styled.main`

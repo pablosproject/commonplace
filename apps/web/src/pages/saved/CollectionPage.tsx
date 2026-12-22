@@ -2,6 +2,8 @@ import { styled } from "@linaria/react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { ErrorNotice } from "../../shared/library/Library.styles";
+import { LOCAL_STORAGE_NOTICE } from "../../shared/library/storage";
+import { librarySyncEnabled } from "../../shared/library/sync";
 import { useLibrary } from "../../shared/library/useLibrary";
 import {
   SyncBanner,
@@ -9,8 +11,7 @@ import {
   SyncText,
 } from "../../shared/library/SyncStatus";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
-import { TopBar } from "../../shared/ui/TopBar";
-import { SyncControls } from "./SyncControls";
+import { TopBar, TopBarSpacer } from "../../shared/ui/TopBar";
 import {
   Count,
   Empty,
@@ -19,6 +20,7 @@ import {
   EntryText,
   Heading,
   LibraryMain,
+  LocalNotice,
   Meta,
   Progress,
   Takeaway,
@@ -37,9 +39,9 @@ export function CollectionPage() {
     <Page>
       <TopBar>
         <LogoLink />
-        <Spacer />
+        <TopBarSpacer />
         <SyncIcon />
-        <ThemeSelect />
+        <ThemeSelect compactOnMobile />
       </TopBar>
       <SyncBanner />
       <LibraryMain data-view={view}>
@@ -75,7 +77,7 @@ export function CollectionPage() {
             </ViewButton>
           </ViewSwitch>
         </Heading>
-        <SyncText />
+        <SyncText manageDevices />
         {typeof notice === "string" ? <p role="status">{notice}</p> : null}
         {error ? (
           <ErrorNotice role="alert">{error}</ErrorNotice>
@@ -136,7 +138,12 @@ export function CollectionPage() {
             })}
           </Entries>
         )}
-        <SyncControls />
+        {librarySyncEnabled ? null : (
+          <LocalNotice>
+            <summary>Only in this browser · not synced</summary>
+            <p>{LOCAL_STORAGE_NOTICE}</p>
+          </LocalNotice>
+        )}
       </LibraryMain>
     </Page>
   );
@@ -157,7 +164,4 @@ const Page = styled.div`
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-`;
-const Spacer = styled.div`
-  flex-grow: 1;
 `;

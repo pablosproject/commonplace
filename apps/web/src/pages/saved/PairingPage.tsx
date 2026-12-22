@@ -5,7 +5,9 @@ import {
   Actions,
   Button,
   ErrorNotice,
+  Hint,
 } from "../../shared/library/Library.styles";
+import { SyncGlyph } from "../../shared/library/SyncStatus";
 import { isValidPairing } from "../../shared/library/sync";
 import {
   librarySync,
@@ -13,8 +15,8 @@ import {
   useLibrarySync,
 } from "../../shared/library/useLibrary";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
-import { TopBar } from "../../shared/ui/TopBar";
-import { LibraryMain } from "./CollectionPage.styles";
+import { TopBar, TopBarSpacer } from "../../shared/ui/TopBar";
+import { PairingMain, Points } from "./PairingPage.styles";
 
 export function PairingPage() {
   const location = useLocation();
@@ -45,11 +47,12 @@ export function PairingPage() {
       return;
     }
 
-    setConnecting(false);
     if (result === "connected") {
       finish();
       return;
     }
+
+    setConnecting(false);
     setError(result);
   }
 
@@ -57,14 +60,15 @@ export function PairingPage() {
     <>
       <TopBar>
         <LogoLink />
-        <span style={{ flexGrow: 1 }} />
-        <ThemeSelect />
+        <TopBarSpacer />
+        <ThemeSelect compactOnMobile />
       </TopBar>
-      <LibraryMain>
-        <h1>Connect this browser</h1>
+      <PairingMain>
+        <SyncGlyph status={connecting ? "syncing" : "unlinked"} />
+        <h1>Connect this browser?</h1>
         {!valid ? (
           <ErrorNotice role="alert">This pairing link is invalid.</ErrorNotice>
-        ) : pairing ? (
+        ) : pairing && !connecting ? (
           <p>
             {pairing === invitation
               ? "This browser is already connected to this group."
@@ -73,20 +77,30 @@ export function PairingPage() {
         ) : (
           <>
             <p>
-              {entries.length
-                ? "Your saved recaps will be combined with the online library."
-                : "Recaps from the online library will be added to this browser."}{" "}
-              Playback positions will also be combined.
+              You opened a pairing link. Nothing is shared until you connect.
             </p>
-            <p>
-              If a recap is in both libraries, the online copy is kept.
-              Management access saved only in this browser for that recap is
-              lost.
-            </p>
-            <p>
+            <Points>
+              <li>
+                <strong>Recaps are merged</strong>
+                <p>
+                  {entries.length
+                    ? `${entries.length === 1 ? "The recap" : `The ${entries.length} recaps`} in this browser will join the online library.`
+                    : "Recaps from the online library will be added to this browser."}{" "}
+                  If a recap is in both, the online copy is kept, and management
+                  access saved only in this browser for it is lost.
+                </p>
+              </li>
+              <li>
+                <strong>Playback follows you</strong>
+                <p>
+                  Each video resumes where you left it, on any connected device.
+                </p>
+              </li>
+            </Points>
+            <Hint>
               Sync is not a backup. The online copy expires after 30 days
               without changes.
-            </p>
+            </Hint>
           </>
         )}
         {error ? (
@@ -99,7 +113,7 @@ export function PairingPage() {
           </ErrorNotice>
         ) : null}
         <Actions>
-          {valid && !pairing && error !== "too-large" ? (
+          {valid && (!pairing || connecting) && error !== "too-large" ? (
             <Button
               type="button"
               data-primary="true"
@@ -117,7 +131,7 @@ export function PairingPage() {
             Cancel
           </Button>
         </Actions>
-      </LibraryMain>
+      </PairingMain>
     </>
   );
 }

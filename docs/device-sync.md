@@ -33,7 +33,6 @@ type SyncState = {
   libraryVersion: number; // last online version received or sent
   progressVersion: number; // 0 = never synced
   libraryError?: "pending" | "too-large";
-  libraryRevision?: number;
   positionRevision?: number;
   positionPending?: boolean;
   lastSyncedAt?: number;
@@ -110,7 +109,7 @@ All network work of one browser runs inside one [Web Lock](https://developer.moz
 
 ## When sync fails
 
-Home, the library and the player show the sync status and link to Devices. An unsent save or removal shows a warning with Try again; an oversized library shows a warning without retry. A failed refresh or position send shows an error status without the library warning, and the player labels an unsent position. The status clears after a successful retry or replacement by a newer online copy.
+Home, the library and the player show the sync status and link to Devices. A change on its way to the server is not a failure: until the upload ends, they keep showing the previous result, and "Syncing…" if it takes more than 0.4 seconds. Other tabs do the same, waiting for the lock of the tab that is uploading. An unsent save or removal shows a warning with Try again; an oversized library shows a warning without retry. A failed refresh or position send shows an error status without the library warning, and the player labels an unsent position. The status clears after a successful retry or replacement by a newer online copy.
 
 If the service cannot be reached, the action still applies on this device and the app says it was not synced, unless the user has already left the page. Pending changes are persisted and retried on the next refresh if the online version has not advanced. There is **no queue** of individual actions: the device uploads its current copy. If another device writes first, the online library replaces the local one, so a recap saved offline can disappear and one removed offline can come back.
 

@@ -25,9 +25,7 @@ const stateSchema = z.strictObject({
   libraryVersion: z.int().positive(),
   progressVersion: z.int().nonnegative(),
   libraryError: z.enum(["pending", "too-large"]).optional(),
-  libraryRevision: z.int().nonnegative().optional(),
   positionRevision: z.int().nonnegative().optional(),
-  positionRevisions: z.record(z.string(), z.int().nonnegative()).optional(),
   positionPending: z.boolean().optional(),
   lastSyncedAt: z.number().nonnegative().optional(),
 });
@@ -43,13 +41,14 @@ const syncProgressSchema = z.strictObject({
 type SyncState = z.infer<typeof stateSchema>;
 // Where a change ended up: only on this device, in the online copy, or kept local because the upload failed.
 export type SyncOutcome = "local" | "synced" | "failed" | "too-large";
+// While syncing, status and errors keep describing the last settled result: a change on its way is not a failure.
 export type SyncSnapshot = {
   pairing?: string;
   refreshing: boolean;
-  status: "unlinked" | "syncing" | "synced" | "error";
+  syncing: boolean;
+  status: "unlinked" | "synced" | "error";
   libraryError?: "pending" | "too-large";
   positionError: boolean;
-  refreshError: boolean;
   lastSyncedAt?: number;
 };
 
@@ -69,9 +68,19 @@ export class LibrarySync {
   constructor(private library: LibraryStorage) {
     this.snapshot = this.makeSnapshot(false);
     window.addEventListener("storage", ({ key }) => {
-      if (key === STATE_KEY || key === null) {
-        this.publish();
+      if (key !== STATE_KEY && key !== null) {
+        return;
       }
+
+      if (!this.readState()) {
+        this.publish();
+        return;
+      }
+
+      // Another tab writes its state before uploading: its outcome is known once it releases the lock.
+      void this.working(() =>
+        navigator.locks.request(LOCK_NAME, async () => {}),
+      );
     });
   }
 
@@ -126,8 +135,11 @@ export class LibrarySync {
       return;
     }
 
+    await this.working(() => this.sendPosition(videoId, positionSeconds));
+  }
+
+  private async sendPosition(videoId: string, positionSeconds: number) {
     // Stored before waiting for the lock, so when a refresh in progress ends the player does not go back to this device's previous minute.
-    let revision: number;
     try {
       if (!this.library.exists(videoId)) {
         return;
@@ -137,10 +149,8 @@ export class LibrarySync {
       if (!state) {
         return;
       }
-      revision = (state.positionRevision ?? 0) + 1;
       this.advance(state.pairing, {
-        positionRevision: revision,
-        positionRevisions: { ...state.positionRevisions, [videoId]: revision },
+        positionRevision: (state.positionRevision ?? 0) + 1,
         positionPending: true,
       });
     } catch (error) {
@@ -148,38 +158,33 @@ export class LibrarySync {
       return;
     }
 
-    await this.working(() =>
-      navigator.locks.request(LOCK_NAME, async () => {
-        const pairing = this.readState()?.pairing;
-        if (!pairing) {
-          return;
-        }
+    await navigator.locks.request(LOCK_NAME, async () => {
+      const pairing = this.readState()?.pairing;
+      if (!pairing) {
+        return;
+      }
 
-        try {
-          for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-            // The recap may have been removed meanwhile, for example by a newer online copy: there is nothing to report.
-            if (!this.library.exists(videoId)) {
-              return;
-            }
-            if (this.storedState(pairing).positionRevision !== revision) {
-              return;
-            }
-
-            this.library.setPositions({ [videoId]: positionSeconds });
-            this.advance(pairing, { positionPending: true });
-            const { progressVersion } = this.storedState(pairing);
-            if (await this.pushProgress(pairing, progressVersion + 1)) {
-              return;
-            }
-
-            // Another device wrote first: take its newer online copy, then store and send the position again.
-            await this.pull(pairing);
+      try {
+        for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+          // The recap may have been removed meanwhile, for example by a newer online copy: there is nothing to report.
+          if (!this.library.exists(videoId)) {
+            return;
           }
-        } catch (error) {
-          logFailure("position not sent", error);
+
+          this.library.setPositions({ [videoId]: positionSeconds });
+          this.advance(pairing, { positionPending: true });
+          const { progressVersion } = this.storedState(pairing);
+          if (await this.pushProgress(pairing, progressVersion + 1)) {
+            return;
+          }
+
+          // Another device wrote first: take its newer online copy, then store and send the position again.
+          await this.pull(pairing);
         }
-      }),
-    );
+      } catch (error) {
+        logFailure("position not sent", error);
+      }
+    });
   }
 
   private async runRefresh() {
@@ -286,10 +291,7 @@ export class LibrarySync {
           return "local";
         }
 
-        this.advance(pairing, {
-          libraryError: "pending",
-          libraryRevision: (this.storedState(pairing).libraryRevision ?? 0) + 1,
-        });
+        this.advance(pairing, { libraryError: "pending" });
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
           try {
             // Send the library as the next version.
@@ -309,11 +311,7 @@ export class LibrarySync {
 
           // Apply the change to that copy, even if there are no uploads left.
           apply();
-          this.advance(pairing, {
-            libraryError: "pending",
-            libraryRevision:
-              (this.storedState(pairing).libraryRevision ?? 0) + 1,
-          });
+          this.advance(pairing, { libraryError: "pending" });
         }
 
         return "failed";
@@ -368,12 +366,8 @@ export class LibrarySync {
   }
 
   private async pullProgress(pairing: string) {
-    const {
-      progressVersion,
-      positionRevision,
-      positionRevisions,
-      positionPending,
-    } = this.storedState(pairing);
+    const { progressVersion, positionRevision, positionPending } =
+      this.storedState(pairing);
     const remote = await readDataset(
       "progress",
       syncProgressSchema,
@@ -396,21 +390,15 @@ export class LibrarySync {
       : 1;
     if (remote.status === "found" && remote.version > progressVersion) {
       const current = this.storedState(pairing);
-      const unchanged = current.positionRevision === positionRevision;
-      const positions = Object.fromEntries(
-        Object.entries(remote.value.positions).filter(
-          ([videoId]) =>
-            current.positionRevisions?.[videoId] ===
-            positionRevisions?.[videoId],
-        ),
-      );
-      this.library.setPositions(positions);
+      this.library.setPositions(remote.value.positions);
       // A newer online copy wins, once this browser has synced before.
       if (progressVersion > 0) {
         this.advance(pairing, {
           progressVersion: remote.version,
-          positionPending: unchanged ? false : current.positionPending,
-          positionRevisions: unchanged ? undefined : current.positionRevisions,
+          positionPending:
+            current.positionRevision === positionRevision
+              ? false
+              : current.positionPending,
         });
         return;
       }
@@ -426,7 +414,6 @@ export class LibrarySync {
   }
 
   private async pushLibrary(pairing: string, version: number) {
-    const revision = this.storedState(pairing).libraryRevision;
     let accepted: boolean;
     try {
       accepted = await writeDataset("library", pairing, version, {
@@ -438,20 +425,17 @@ export class LibrarySync {
       if (
         error instanceof PayloadTooLargeError &&
         state?.pairing === pairing &&
-        state.libraryError &&
-        state.libraryRevision === revision
+        state.libraryError
       ) {
         this.advance(pairing, { libraryError: "too-large" });
       }
       throw error;
     }
     if (accepted) {
-      const state = this.storedState(pairing);
       this.refreshError = false;
       this.advance(pairing, {
         libraryVersion: version,
-        libraryError:
-          state.libraryRevision === revision ? undefined : state.libraryError,
+        libraryError: undefined,
         lastSyncedAt: Date.now(),
       });
     }
@@ -481,10 +465,6 @@ export class LibrarySync {
         progressVersion: version,
         positionPending:
           state.positionRevision === revision ? false : state.positionPending,
-        positionRevisions:
-          state.positionRevision === revision
-            ? undefined
-            : state.positionRevisions,
         lastSyncedAt: Date.now(),
       });
     }
@@ -542,22 +522,42 @@ export class LibrarySync {
 
   private makeSnapshot(refreshing: boolean): SyncSnapshot {
     const state = this.readState();
-    const positionError = Boolean(state?.positionPending);
-    const status = !state
-      ? "unlinked"
-      : this.active > 0
-        ? "syncing"
-        : state.libraryError || positionError || this.refreshError
-          ? "error"
-          : "synced";
+    if (!state) {
+      return {
+        refreshing,
+        syncing: false,
+        status: "unlinked",
+        positionError: false,
+      };
+    }
+
+    const { pairing, lastSyncedAt } = state;
+    const syncing = this.active > 0;
+    if (syncing && this.snapshot.pairing === pairing) {
+      return { ...this.snapshot, refreshing, syncing, lastSyncedAt };
+    }
+
+    if (syncing) {
+      return {
+        pairing,
+        refreshing,
+        syncing,
+        status: "synced",
+        positionError: false,
+        lastSyncedAt,
+      };
+    }
+
+    const { libraryError, positionPending: positionError = false } = state;
     return {
-      pairing: state?.pairing,
+      pairing,
       refreshing,
-      status,
-      libraryError: state?.libraryError,
+      syncing,
+      status:
+        libraryError || positionError || this.refreshError ? "error" : "synced",
+      libraryError,
       positionError,
-      refreshError: Boolean(state && this.refreshError),
-      lastSyncedAt: state?.lastSyncedAt,
+      lastSyncedAt,
     };
   }
 

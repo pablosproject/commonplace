@@ -108,7 +108,7 @@ test("pairing confirmation and cancellation replace the secret without connectin
     </MemoryRouter>,
   );
   expect(
-    screen.getByRole("heading", { name: "Connect this browser" }),
+    screen.getByRole("heading", { name: "Connect this browser?" }),
   ).toBeTruthy();
   expect(screen.getByText(/Recaps from the online library/)).toBeTruthy();
   expect(service.requests).toEqual([]);
@@ -735,7 +735,11 @@ test("the pending library change is persisted before its upload finishes", async
   const saving = librarySync.save({ recap: first });
   await waitFor(() => expect(service.requests).toContain("PUT library"));
   expect(new LibrarySync(local()).getSnapshot().libraryError).toBe("pending");
-  expect(librarySync.getSnapshot().status).toBe("syncing");
+  expect(librarySync.getSnapshot()).toMatchObject({
+    status: "synced",
+    syncing: true,
+    libraryError: undefined,
+  });
   release();
   expect(await saving).toBe("synced");
   expect(librarySync.getSnapshot().libraryError).toBeUndefined();
@@ -749,11 +753,95 @@ test("a storage event publishes another tab's pending state", async () => {
   service.goOffline();
   await librarySync.save({ recap: first });
   window.dispatchEvent(new StorageEvent("storage", { key: STATE_KEY }));
-  expect(otherTab.getSnapshot()).toMatchObject({
-    status: "error",
-    libraryError: "pending",
-  });
+  await waitFor(() =>
+    expect(otherTab.getSnapshot()).toMatchObject({
+      status: "error",
+      libraryError: "pending",
+    }),
+  );
   expect(listener).toHaveBeenCalled();
+});
+
+test("another tab does not report an upload in progress as failed", async () => {
+  await createGroup();
+  const otherTab = new LibrarySync(local());
+  const seen: string[] = [];
+  otherTab.subscribe(() => seen.push(otherTab.getSnapshot().status));
+  const release = service.hold();
+  service.requests.length = 0;
+  const saving = librarySync.save({ recap: first });
+  await waitFor(() => expect(service.requests).toContain("PUT library"));
+  window.dispatchEvent(new StorageEvent("storage", { key: STATE_KEY }));
+  expect(otherTab.getSnapshot()).toMatchObject({
+    status: "synced",
+    syncing: true,
+  });
+  release();
+  await saving;
+  await waitFor(() => expect(otherTab.getSnapshot().syncing).toBe(false));
+  expect(new Set(seen)).toEqual(new Set(["synced"]));
+});
+
+test("a retry keeps the banner and its focus until it succeeds", async () => {
+  await createGroup();
+  service.goOffline();
+  await librarySync.save({ recap: first });
+  open("/saved");
+  await refresh();
+  const retry = screen.getByRole("button", { name: "Try again" });
+  retry.focus();
+
+  const release = service.hold();
+  fireEvent.click(retry);
+  await screen.findByRole("link", { name: "Devices: Syncing…" });
+  expect(document.activeElement).toBe(retry);
+  release();
+  await refresh();
+  expect(document.activeElement).toBe(retry);
+});
+
+test("positions reported by two tabs both survive another device's write", async () => {
+  local().save({ recap: first });
+  local().save({ recap: second });
+  local().setPositions({ [first.video.id]: 1 });
+  await createGroup();
+  service.bump("progress");
+  const otherTab = new LibrarySync(local());
+  let sending: Promise<void> | undefined;
+  service.beforeNext("PUT progress", () => {
+    sending = otherTab.reportPosition(second.video.id, 40);
+  });
+
+  await librarySync.reportPosition(first.video.id, 90);
+  await sending;
+
+  expect(positions()).toEqual([90, 40]);
+  expect((await online("progress")).positions).toEqual({
+    [first.video.id]: 90,
+    [second.video.id]: 40,
+  });
+});
+
+test("the confirmation keeps saying it is connecting until the positions are synced", async () => {
+  const pairing = await createGroup();
+  await useDevice("B");
+  let release = () => {};
+  service.beforeNext(
+    "GET progress",
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  open(`/saved#sync=${pairing}`);
+  await clickWhenEnabled("Connect this browser");
+  await waitFor(() => expect(localStorage.getItem(STATE_KEY)).not.toBeNull());
+
+  expect(screen.getByRole("button", { name: "Connecting…" })).toBeTruthy();
+  expect(screen.queryByText(/already connected/)).toBeNull();
+  await waitFor(() => expect(service.requests).toContain("GET progress"));
+  release();
+  await screen.findByRole("heading", { name: /^Your recaps/ });
 });
 
 test("sync status distinguishes refresh failure, activity, and a successful refresh", async () => {
@@ -767,7 +855,7 @@ test("sync status distinguishes refresh failure, activity, and a successful refr
   await sync.refresh();
   expect(sync.getSnapshot()).toMatchObject({
     status: "error",
-    refreshError: true,
+    libraryError: undefined,
     positionError: false,
   });
 
@@ -775,7 +863,8 @@ test("sync status distinguishes refresh failure, activity, and a successful refr
   const release = service.hold();
   const refreshing = sync.refresh();
   expect(sync.getSnapshot()).toMatchObject({
-    status: "syncing",
+    status: "error",
+    syncing: true,
     refreshing: true,
   });
   release();
@@ -783,7 +872,7 @@ test("sync status distinguishes refresh failure, activity, and a successful refr
   expect(sync.getSnapshot()).toMatchObject({
     status: "synced",
     refreshing: false,
-    refreshError: false,
+    syncing: false,
   });
   sync.disconnect();
   expect(sync.getSnapshot()).toMatchObject({
@@ -833,7 +922,6 @@ test("a successful position send clears its error after an offline refresh", asy
   expect(librarySync.getSnapshot()).toMatchObject({
     status: "synced",
     positionError: false,
-    refreshError: false,
   });
 });
 
@@ -1255,13 +1343,12 @@ test("a failed first empty progress upload is a refresh failure, not a position 
   await createGroup();
   expect(librarySync.getSnapshot()).toMatchObject({
     status: "error",
-    refreshError: true,
+    libraryError: undefined,
     positionError: false,
   });
   await refresh();
   expect(librarySync.getSnapshot()).toMatchObject({
     status: "synced",
-    refreshError: false,
     positionError: false,
   });
 });

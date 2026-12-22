@@ -198,7 +198,7 @@ export function RecapView({
               layout={layout}
               onSeek={seekTo}
               playbackSeconds={playbackSeconds}
-              saved={Boolean(savedRecap)}
+              saved={Boolean(playbackSync)}
               timepoints={timepoints}
             />
           </RecapPlayer>

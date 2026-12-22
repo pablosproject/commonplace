@@ -58,7 +58,7 @@ Removing a saved video deletes the local recap and all its saved credentials, wi
 
 ## Device sync
 
-[Device sync](device-sync.md) is off until you enable it on the saved page or confirm a pairing link, and exists only in builds that enable it. Connected browsers share saved recaps, removals and playback positions.
+[Device sync](device-sync.md) is off until you enable it on the Devices page (`/devices`) or confirm a pairing link, and exists only in builds that enable it. Connected browsers share saved recaps, removals and playback positions.
 
 **What leaves the device:** the library and the playback positions, compressed and then encrypted in the browser. The library includes **short-link management access** (owner secrets and reading keys), so every connected browser can manage your short links. The encryption key never leaves the paired devices.
 

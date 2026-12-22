@@ -15,8 +15,8 @@ const sync = vi.hoisted(() => ({
   useLibrarySync: vi.fn(() => ({
     status: "unlinked",
     refreshing: false,
+    syncing: false,
     positionError: false,
-    refreshError: false,
   })),
 }));
 vi.mock("../src/shared/library/useLibrary", () => ({
