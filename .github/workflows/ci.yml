@@ -62,6 +62,8 @@ jobs:
 
       - name: Build web app
         run: npm run build -w @commonplace/web
+        env:
+          VITE_LIBRARY_SYNC: "1"
 
       - name: Deploy Worker
         run: npx wrangler deploy
