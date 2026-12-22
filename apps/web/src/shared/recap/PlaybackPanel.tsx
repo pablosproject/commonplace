@@ -1,3 +1,4 @@
+import { PositionStatus } from "../library/SyncStatus";
 import type { Layout } from "./LayoutSwitch";
 import {
   ChapterBar,
@@ -25,6 +26,7 @@ type PlaybackPanelProps = {
   layout: Layout;
   onSeek: (seconds: number) => void;
   playbackSeconds: number;
+  saved: boolean;
   timepoints: RecapPoint[];
 };
 
@@ -35,6 +37,7 @@ export function PlaybackPanel({
   layout,
   onSeek,
   playbackSeconds,
+  saved,
   timepoints,
 }: PlaybackPanelProps) {
   const { chapter, activePoint, next } = describePlayback(
@@ -78,6 +81,7 @@ export function PlaybackPanel({
             <span>{formatTime(playbackSeconds)}</span>
             {durationSeconds ? ` / ${formatTime(durationSeconds)}` : null}
           </PlaybackTime>
+          <PositionStatus saved={saved} />
           {layout === "watch" && chapterLabel ? (
             <CurrentChapter>{chapterLabel}</CurrentChapter>
           ) : null}

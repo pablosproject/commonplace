@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import type { SavedRecap } from "../library/storage";
+import { SyncBanner, SyncIcon } from "../library/SyncStatus";
 import { ThemeSelect } from "../ui/ThemeSelect";
 import { TopBar } from "../ui/TopBar";
 import { ChapterSection } from "./ChapterSection";
@@ -161,8 +162,10 @@ export function RecapView({
         </WatchLink>
         <LayoutSwitch layout={savedLayout} onChange={changeLayout} />
         {actions}
+        <SyncIcon />
         <ThemeSelect compactOnMobile />
       </TopBar>
+      <SyncBanner />
 
       <RecapShell
         data-layout={layout}
@@ -195,6 +198,7 @@ export function RecapView({
               layout={layout}
               onSeek={seekTo}
               playbackSeconds={playbackSeconds}
+              saved={Boolean(playbackSync)}
               timepoints={timepoints}
             />
           </RecapPlayer>

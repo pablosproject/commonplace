@@ -15,3 +15,7 @@ export const TopBar = styled.header`
     padding: 0 16px;
   }
 `;
+
+export const TopBarSpacer = styled.div`
+  flex-grow: 1;
+`;
