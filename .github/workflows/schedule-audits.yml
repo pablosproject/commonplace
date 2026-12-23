@@ -1,0 +1,38 @@
+name: Schedule audits
+
+on:
+  schedule:
+    - cron: "23 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: schedule-audits
+  cancel-in-progress: false
+
+jobs:
+  schedule:
+    if: github.repository == 'pablosproject/commonplace' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Schedule audit issues
+        run: node scripts/schedule-audits.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_PROJECT_TOKEN: ${{ secrets.AUDIT_PROJECT_TOKEN }}
