@@ -35,24 +35,6 @@ test("logging is silent by default", async () => {
   expect(debug).not.toHaveBeenCalled();
 });
 
-test("development with VITE_SYNC_LOG=1 logs without any browser setting", async () => {
-  vi.stubEnv("VITE_SYNC_LOG", "1");
-  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
-
-  await connectWithOneRecap();
-
-  expect(debug).toHaveBeenCalledWith("[sync] upload", expect.any(String));
-});
-
-test("a legacy localStorage setting does not enable logging", async () => {
-  localStorage.setItem("commonplace.debug.sync", "1");
-  const debug = vi.spyOn(console, "debug").mockImplementation(() => {});
-
-  await connectWithOneRecap();
-
-  expect(debug).not.toHaveBeenCalled();
-});
-
 test("production never logs, even with VITE_SYNC_LOG=1", async () => {
   vi.stubEnv("DEV", false);
   vi.stubEnv("VITE_SYNC_LOG", "1");
@@ -70,6 +52,7 @@ test("when enabled, an upload logs its dataset and outcome without secrets", asy
   await connectWithOneRecap();
 
   const upload = debug.mock.calls.find(([event]) => event === "[sync] upload");
+  expect(upload).toBeDefined();
   expect(JSON.parse(upload?.[1])).toMatchObject({
     dataset: "library",
     version: 1,

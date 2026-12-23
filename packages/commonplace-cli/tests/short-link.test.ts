@@ -134,13 +134,24 @@ describe("link", () => {
     },
   );
 
-  test("--public prints the long preview link without calling the service", async () => {
+  test("--public prints and saves the long preview link without calling the service", async () => {
     const result = await runLink(["--public"]);
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(result.stdout).toMatch(
       /^https:\/\/commonplace\.video\/preview#v=1&d=/,
     );
+    expect(readFileSync(join(workDir, "preview_url.txt"), "utf8").trim()).toBe(
+      result.stdout,
+    );
+  });
+
+  test("--public uses RECAP_APP_URL for the preview link", async () => {
+    const result = await runLink(["--public"], {
+      RECAP_APP_URL: "http://localhost:5173/preview",
+    });
+
+    expect(result.stdout).toMatch(/^http:\/\/localhost:5173\/preview#v=1&d=/);
   });
 
   test.each([
