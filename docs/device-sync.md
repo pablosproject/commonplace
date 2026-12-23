@@ -142,6 +142,6 @@ Logging is development-only and requires `VITE_SYNC_LOG=1`, already set by `npm 
 | API contract | `packages/video-util/src/library-sync.ts`, `encrypted-json.ts`         |
 | Web client   | `apps/web/src/shared/library/` (`sync.ts`, `syncApi.ts`, `storage.ts`) |
 | Pairing UI   | `apps/web/src/pages/saved/DevicesPage.tsx`, `PairingPage.tsx`          |
-| Playback     | `apps/web/src/shared/recap/useYouTubePlayer.ts`                        |
+| Playback     | `apps/web/src/shared/recap/playbackTracker.ts`                         |
 | Worker       | `apps/worker/src/routes/sync.ts`, `syncGroup.ts`                       |
 | Tests        | `apps/web/tests/`, `apps/worker/tests/librarySync.test.ts`             |
