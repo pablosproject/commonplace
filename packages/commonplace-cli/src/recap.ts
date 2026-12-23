@@ -47,6 +47,13 @@ export function getRecap({
     throw new Error(["Schema validation failed:", ...details].join("\n"));
   }
 
+  const timelineIssues = findTimelineIssues(parsed.data);
+  if (timelineIssues.length) {
+    throw new Error(
+      ["Timeline validation failed:", ...timelineIssues].join("\n"),
+    );
+  }
+
   const placeholders = findPlaceholders(parsed.data);
   if (placeholders.length) {
     throw new Error(
@@ -66,6 +73,47 @@ function findPlaceholders(value: unknown, path = ""): string[] {
   return Object.entries(value).flatMap(([key, child]) =>
     findPlaceholders(child, `${path}/${key}`),
   );
+}
+
+function findTimelineIssues(recap: Recap): string[] {
+  const issues: string[] = [];
+  const duration = recap.video.duration?.seconds;
+
+  const checkDuration = (seconds: number, path: string) => {
+    if (duration !== undefined && seconds > duration) {
+      issues.push(
+        `- ${path} ${seconds} is past the video duration of ${duration} seconds`,
+      );
+    }
+  };
+
+  for (const [index, point] of recap.highlights.entries()) {
+    checkDuration(point.seconds, `/highlights/${index}/seconds`);
+  }
+
+  for (const [sectionIndex, section] of recap.sections.entries()) {
+    const previousSection = recap.sections[sectionIndex - 1];
+    const start = section.points[0].seconds;
+    if (previousSection && start < previousSection.points[0].seconds) {
+      issues.push(
+        `- /sections/${sectionIndex}/points/0/seconds Section starts at ${start}, before the previous section's start at ${previousSection.points[0].seconds}`,
+      );
+    }
+
+    for (const [pointIndex, point] of section.points.entries()) {
+      const path = `/sections/${sectionIndex}/points/${pointIndex}/seconds`;
+      const previousPoint = section.points[pointIndex - 1];
+      if (previousPoint && point.seconds < previousPoint.seconds) {
+        issues.push(
+          `- ${path} ${point.seconds} is before the previous point at ${previousPoint.seconds}`,
+        );
+      }
+
+      checkDuration(point.seconds, path);
+    }
+  }
+
+  return issues;
 }
 
 export function generateJsonStub({
