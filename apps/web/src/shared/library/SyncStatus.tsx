@@ -2,7 +2,7 @@ import { styled } from "@linaria/react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { librarySyncEnabled, type SyncSnapshot } from "./sync";
-import { librarySync, useLibrarySync } from "./useLibrary";
+import { library, useLibrarySync } from "./useLibrary";
 
 const SYNCING_DELAY_MS = 400;
 
@@ -125,7 +125,7 @@ function EnabledSyncBanner() {
             Changes to your saved recaps haven't synced. They may be replaced by
             another device.
           </span>
-          <button type="button" onClick={() => void librarySync.refresh()}>
+          <button type="button" onClick={() => void library.refresh()}>
             Try again
           </button>
         </>

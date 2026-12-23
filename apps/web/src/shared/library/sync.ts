@@ -58,14 +58,14 @@ export function isValidPairing(value: string) {
   return pairingSchema.safeParse(value).success;
 }
 
-export class LibrarySync {
+export class SyncedLibrary {
   private snapshot: SyncSnapshot;
   private listeners = new Set<() => void>();
   private pendingRefresh?: Promise<void>;
   private active = 0;
   private refreshError = false;
 
-  constructor(private library: LibraryStorage) {
+  constructor(private storage: LibraryStorage) {
     this.snapshot = this.makeSnapshot(false);
     window.addEventListener("storage", ({ key }) => {
       if (key !== STATE_KEY && key !== null) {
@@ -123,11 +123,15 @@ export class LibrarySync {
   }
 
   save(input: WebRecap) {
-    return this.working(() => this.change(() => this.library.save(input)));
+    return this.working(() => this.change(() => this.storage.save(input)));
   }
 
   remove(videoId: string) {
-    return this.working(() => this.change(() => this.library.remove(videoId)));
+    return this.working(() => this.change(() => this.storage.remove(videoId)));
+  }
+
+  savePosition(videoId: string, positionSeconds: number) {
+    this.storage.saveTime(videoId, positionSeconds);
   }
 
   async reportPosition(videoId: string, positionSeconds: number) {
@@ -141,10 +145,10 @@ export class LibrarySync {
   private async sendPosition(videoId: string, positionSeconds: number) {
     // Stored before waiting for the lock, so when a refresh in progress ends the player does not go back to this device's previous minute.
     try {
-      if (!this.library.exists(videoId)) {
+      if (!this.storage.exists(videoId)) {
         return;
       }
-      this.library.setPositions({ [videoId]: positionSeconds });
+      this.storage.setPositions({ [videoId]: positionSeconds });
       const state = this.readState();
       if (!state) {
         return;
@@ -167,11 +171,11 @@ export class LibrarySync {
       try {
         for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
           // The recap may have been removed meanwhile, for example by a newer online copy: there is nothing to report.
-          if (!this.library.exists(videoId)) {
+          if (!this.storage.exists(videoId)) {
             return;
           }
 
-          this.library.setPositions({ [videoId]: positionSeconds });
+          this.storage.setPositions({ [videoId]: positionSeconds });
           this.advance(pairing, { positionPending: true });
           const { progressVersion } = this.storedState(pairing);
           if (await this.pushProgress(pairing, progressVersion + 1)) {
@@ -260,13 +264,13 @@ export class LibrarySync {
     }
 
     // Store the union, then connect this browser and merge the positions.
-    this.library.replaceEntries(merged);
+    this.storage.replaceEntries(merged);
     this.refreshError = false;
     this.writeState({
       pairing,
       libraryVersion,
       progressVersion: 0,
-      positionPending: this.library
+      positionPending: this.storage
         .read()
         .some((entry) => entry.positionSeconds !== undefined),
       lastSyncedAt: Date.now(),
@@ -280,7 +284,12 @@ export class LibrarySync {
     return "connected";
   }
 
-  private change(apply: () => void) {
+  private async change(apply: () => void): Promise<SyncOutcome> {
+    if (!librarySyncEnabled) {
+      apply();
+      return "local";
+    }
+
     return navigator.locks.request(
       LOCK_NAME,
       async (): Promise<SyncOutcome> => {
@@ -346,7 +355,7 @@ export class LibrarySync {
 
     // A newer online copy wins: it replaces the local library.
     if (remote.status === "found" && remote.version > libraryVersion) {
-      this.library.replaceEntries(remote.value.entries);
+      this.storage.replaceEntries(remote.value.entries);
       this.advance(pairing, {
         libraryVersion: remote.version,
         libraryError: undefined,
@@ -390,7 +399,7 @@ export class LibrarySync {
       : 1;
     if (remote.status === "found" && remote.version > progressVersion) {
       const current = this.storedState(pairing);
-      this.library.setPositions(remote.value.positions);
+      this.storage.setPositions(remote.value.positions);
       // A newer online copy wins, once this browser has synced before.
       if (progressVersion > 0) {
         this.advance(pairing, {
@@ -445,7 +454,7 @@ export class LibrarySync {
 
   private async pushProgress(pairing: string, version: number) {
     const positions = Object.fromEntries(
-      this.library
+      this.storage
         .read()
         .flatMap(({ recap, positionSeconds }) =>
           positionSeconds === undefined
@@ -473,7 +482,7 @@ export class LibrarySync {
   }
 
   private localEntries() {
-    return this.library.read().map(({ positionSeconds: _, ...entry }) => entry);
+    return this.storage.read().map(({ positionSeconds: _, ...entry }) => entry);
   }
 
   private readState() {

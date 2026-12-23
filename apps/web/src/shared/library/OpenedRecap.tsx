@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { LogoLink } from "../brand/Logo";
 import { RecapView } from "../recap/RecapView";
 import { MakeRecapLink } from "../ui/MakeRecapLink";
@@ -8,7 +8,7 @@ import { useSavedRecap } from "./useSavedRecap";
 
 export function OpenedRecap({ webRecap }: { webRecap: WebRecap }) {
   const videoId = webRecap.recap.video.id;
-  const { savedRecap, actions, playbackSync } = useSavedRecap(videoId);
+  const { savedRecap, playback } = useSavedRecap(videoId);
   const [showLinkRecap, setShowLinkRecap] = useState(false);
   const different = Boolean(
     savedRecap && !sameRecap(savedRecap.recap, webRecap.recap),
@@ -19,18 +19,12 @@ export function OpenedRecap({ webRecap }: { webRecap: WebRecap }) {
     recap,
     management: different && !showLinkRecap ? undefined : webRecap.management,
   };
-  const savePosition = useCallback(
-    (seconds: number) => actions.saveTime(videoId, seconds),
-    [actions, videoId],
-  );
 
   return (
     <RecapView
       key={showLinkRecap ? "link" : "saved"}
       recap={recap}
-      savedRecap={savedRecap}
-      onPlaybackTime={savePosition}
-      playbackSync={playbackSync}
+      playback={playback}
       nav={<LogoLink compactOnMobile />}
       callToAction={<MakeRecapLink />}
       actions={

@@ -1,18 +1,21 @@
-import { librarySync, useLibrary, useLibrarySync } from "./useLibrary";
+import type { SavedPlayback } from "../recap/types";
+import { library, useLibrary, useLibrarySync } from "./useLibrary";
 
-export function useSavedRecap(videoId: string | undefined) {
-  const { entries, error, actions } = useLibrary();
+export function useSavedRecap(videoId: string) {
+  const { entries, error } = useLibrary();
   const { pairing, refreshing } = useLibrarySync();
   const savedRecap = entries.find((entry) => entry.recap.video.id === videoId);
-  const playbackSync =
-    pairing && savedRecap
-      ? {
-          positionSeconds: savedRecap.positionSeconds,
-          refreshing,
-          report: (seconds: number) =>
-            void librarySync.reportPosition(savedRecap.recap.video.id, seconds),
-        }
-      : undefined;
+  const playback: SavedPlayback = {
+    positionSeconds: savedRecap?.positionSeconds,
+    save: (seconds) => library.savePosition(videoId, seconds),
+    sync:
+      pairing && savedRecap
+        ? {
+            refreshing,
+            report: (seconds) => void library.reportPosition(videoId, seconds),
+          }
+        : undefined,
+  };
 
-  return { savedRecap, error, actions, playbackSync };
+  return { savedRecap, error, playback };
 }

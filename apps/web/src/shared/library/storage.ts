@@ -47,6 +47,11 @@ export function sameRecap(first: Recap, second: Recap) {
   );
 }
 
+// Access saved with an earlier version of a recap opens that version, not the saved one.
+export function currentManagement(entry: SavedRecap) {
+  return entry.managementMatchesRecap ? entry.management : undefined;
+}
+
 export class LibraryStorage {
   private entries = new Map<string, SavedRecap>();
   private raw?: string | null;

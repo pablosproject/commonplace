@@ -1,23 +1,17 @@
 import { useSyncExternalStore } from "react";
 import { LibraryStorage } from "./storage";
-import { LibrarySync } from "./sync";
+import { SyncedLibrary } from "./sync";
 
-const library = new LibraryStorage({
+const storage = new LibraryStorage({
   getItem: (key) => window.localStorage.getItem(key),
   setItem: (key, value) => window.localStorage.setItem(key, value),
 });
-export const librarySync = new LibrarySync(library);
-const actions = {
-  save: library.save.bind(library),
-  saveTime: library.saveTime.bind(library),
-  remove: library.remove.bind(library),
-};
+export const library = new SyncedLibrary(storage);
 
 export function useLibrary() {
-  const state = useSyncExternalStore(library.subscribe, library.getSnapshot);
-  return { ...state, actions };
+  return useSyncExternalStore(storage.subscribe, storage.getSnapshot);
 }
 
 export function useLibrarySync() {
-  return useSyncExternalStore(librarySync.subscribe, librarySync.getSnapshot);
+  return useSyncExternalStore(library.subscribe, library.getSnapshot);
 }

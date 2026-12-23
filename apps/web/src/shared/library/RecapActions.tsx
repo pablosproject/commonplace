@@ -14,13 +14,14 @@ import {
   Wrapper,
 } from "./Library.styles";
 import {
+  currentManagement,
   LOCAL_STORAGE_NOTICE,
   sameRecap,
   SYNCED_STORAGE_NOTICE,
   type WebRecap,
 } from "./storage";
-import { librarySyncEnabled, type SyncOutcome } from "./sync";
-import { librarySync, useLibrary, useLibrarySync } from "./useLibrary";
+import type { SyncOutcome } from "./sync";
+import { library, useLibrary, useLibrarySync } from "./useLibrary";
 
 const UNSENT_SAVE: Partial<Record<SyncOutcome, string>> = {
   failed:
@@ -42,7 +43,7 @@ export function RecapActions({
   local?: boolean;
 }) {
   const { recap, management } = webRecap;
-  const { entries, error: readError, actions } = useLibrary();
+  const { entries, error: readError } = useLibrary();
   const connected = Boolean(useLibrarySync().pairing);
   const [busy, setBusy] = useState(false);
   const { open, setOpen, wrapperRef, triggerRef } = usePopover();
@@ -63,13 +64,15 @@ export function RecapActions({
   );
   const sameContent = Boolean(entry && sameRecap(entry.recap, recap));
   const saved = sameContent && (connected || !management || hasManagement);
-  const shareUrl = management
-    ? buildShortLinkUrl(
-        window.location.origin,
-        management.linkId,
-        management.key,
-      )
-    : undefined;
+  const historical = Boolean(local && entry && !currentManagement(entry));
+  const shareUrl =
+    management && saved && !historical
+      ? buildShortLinkUrl(
+          window.location.origin,
+          management.linkId,
+          management.key,
+        )
+      : undefined;
 
   useEffect(() => {
     if (!notice) {
@@ -94,12 +97,7 @@ export function RecapActions({
     setError("");
     setBusy(true);
     try {
-      let outcome: SyncOutcome = "local";
-      if (librarySyncEnabled) {
-        outcome = await librarySync.save(input);
-      } else {
-        actions.save(input);
-      }
+      const outcome = await library.save(input);
 
       setConfirmation(null);
       setOpen(false);
@@ -123,14 +121,9 @@ export function RecapActions({
     setError("");
     setBusy(true);
     try {
-      let outcome: SyncOutcome = "local";
-      if (librarySyncEnabled) {
-        outcome = await librarySync.remove(recap.video.id);
-        if (!wrapperRef.current) {
-          return;
-        }
-      } else {
-        actions.remove(recap.video.id);
+      const outcome = await library.remove(recap.video.id);
+      if (!wrapperRef.current) {
+        return;
       }
 
       setConfirmation(null);
@@ -178,7 +171,7 @@ export function RecapActions({
           shareKey={management.key}
           ownerSecret={management.ownerSecret}
           expiresAt={management.expiresAt}
-          historical={Boolean(local && entry && !entry.managementMatchesRecap)}
+          historical={historical}
         />
       ) : null}
       <Wrapper ref={wrapperRef}>
@@ -270,7 +263,7 @@ export function RecapActions({
             {entry && !local ? (
               <Link to={`/saved/${recap.video.id}`}>Open saved copy</Link>
             ) : null}
-            {shareUrl && saved && (!local || entry?.managementMatchesRecap) ? (
+            {shareUrl ? (
               <>
                 <Button type="button" onClick={share}>
                   Copy reader link
@@ -278,10 +271,7 @@ export function RecapActions({
                 <a href={shareUrl}>Open original reader link</a>
               </>
             ) : null}
-            {entry &&
-            local &&
-            entry.management &&
-            !entry.managementMatchesRecap ? (
+            {historical && management ? (
               <Hint>
                 The saved administrator link may open a different recap.
               </Hint>

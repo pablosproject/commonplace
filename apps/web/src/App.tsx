@@ -9,19 +9,19 @@ import { CollectionPage } from "./pages/saved/CollectionPage";
 import { DevicesPage } from "./pages/saved/DevicesPage";
 import { PairingPage } from "./pages/saved/PairingPage";
 import { librarySyncEnabled } from "./shared/library/sync";
-import { librarySync } from "./shared/library/useLibrary";
+import { library } from "./shared/library/useLibrary";
 import "./App.css";
 
 export function App() {
   const { pathname, hash } = useLocation();
   // Starts before the first paint, so a recap not yet on this device shows as loading instead of missing.
   useLayoutEffect(() => {
-    void librarySync.refresh();
+    void library.refresh();
   }, [pathname]);
   useEffect(() => {
     function refreshWhenVisible() {
       if (document.visibilityState === "visible") {
-        void librarySync.refresh();
+        void library.refresh();
       }
     }
 

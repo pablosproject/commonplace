@@ -10,7 +10,7 @@ import {
 import { SyncGlyph } from "../../shared/library/SyncStatus";
 import { isValidPairing } from "../../shared/library/sync";
 import {
-  librarySync,
+  library,
   useLibrary,
   useLibrarySync,
 } from "../../shared/library/useLibrary";
@@ -42,7 +42,7 @@ export function PairingPage() {
   async function connect() {
     setError(undefined);
     setConnecting(true);
-    const result = await librarySync.connect(invitation);
+    const result = await library.connect(invitation);
     if (!mounted.current) {
       return;
     }

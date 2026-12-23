@@ -9,6 +9,7 @@ import { MessagePage } from "../../shared/ui/MessagePage";
 import type { LoadState } from "../../shared/lib/load-state";
 import { loadSharedRecap, type SharedRecap } from "../../shared/sharing/api";
 import { LOAD_ERROR_MESSAGES } from "../../shared/sharing/messages";
+import { currentManagement } from "../../shared/library/storage";
 import { useLibrary } from "../../shared/library/useLibrary";
 
 export function SharePage() {
@@ -16,12 +17,10 @@ export function SharePage() {
   const { hash } = useLocation();
   const { key, ownerSecret } = parseShortLinkFragment(hash);
   const { entries } = useLibrary();
-  const savedCopy = entries.find(
-    (entry) =>
-      entry.managementMatchesRecap &&
-      entry.management?.linkId === id &&
-      entry.management.key === key,
-  );
+  const savedCopy = entries.find((entry) => {
+    const management = currentManagement(entry);
+    return management?.linkId === id && management.key === key;
+  });
   const [state, setState] = useState<LoadState<SharedRecap>>({
     status: "loading",
   });

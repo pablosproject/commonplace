@@ -1,9 +1,11 @@
-import { useCallback, useRef } from "react";
+import { useRef } from "react";
 import { Link, useParams } from "react-router-dom";
 import { LogoLink } from "../../shared/brand/Logo";
 import { RecapActions } from "../../shared/library/RecapActions";
-import type { SavedRecap } from "../../shared/library/storage";
-import { librarySyncEnabled } from "../../shared/library/sync";
+import {
+  currentManagement,
+  type SavedRecap,
+} from "../../shared/library/storage";
 import { useLibrarySync } from "../../shared/library/useLibrary";
 import { useSavedRecap } from "../../shared/library/useSavedRecap";
 import { RecapView } from "../../shared/recap/RecapView";
@@ -11,25 +13,17 @@ import { MakeRecapLink } from "../../shared/ui/MakeRecapLink";
 import { MessagePage } from "../../shared/ui/MessagePage";
 
 export function SavedRecapPage() {
-  const { videoId } = useParams();
-  const { savedRecap, error, actions, playbackSync } = useSavedRecap(videoId);
+  const { videoId = "" } = useParams();
+  const { savedRecap, error, playback } = useSavedRecap(videoId);
   const { refreshing } = useLibrarySync();
   const openedRecap = useRef<SavedRecap>();
-  const savePosition = useCallback(
-    (seconds: number) => {
-      if (videoId) {
-        actions.saveTime(videoId, seconds);
-      }
-    },
-    [actions, videoId],
-  );
   if (savedRecap) {
     openedRecap.current = savedRecap;
   }
 
   // A removal, even this page's own, may land while its video is playing or its action is still running: keep showing what was opened.
   const keptRecap =
-    librarySyncEnabled && openedRecap.current?.recap.video.id === videoId
+    openedRecap.current?.recap.video.id === videoId
       ? openedRecap.current
       : undefined;
   const entry = savedRecap ?? keptRecap;
@@ -57,19 +51,17 @@ export function SavedRecapPage() {
   }
 
   // A kept recap is no longer stored, so management access from an earlier version must not be saved with it.
-  const webRecap =
-    !savedRecap && !entry.managementMatchesRecap
-      ? { recap: entry.recap }
-      : entry;
+  const webRecap = savedRecap ?? {
+    recap: entry.recap,
+    management: currentManagement(entry),
+  };
 
   return (
     <RecapView
       key={videoId}
       nav={<LogoLink compactOnMobile />}
       recap={entry.recap}
-      savedRecap={entry}
-      onPlaybackTime={savePosition}
-      playbackSync={playbackSync}
+      playback={playback}
       actions={<RecapActions webRecap={webRecap} local />}
       callToAction={<MakeRecapLink />}
     />

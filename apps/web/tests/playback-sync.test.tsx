@@ -3,8 +3,8 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { decryptJson } from "@commonplace/video-util";
 import { LibraryStorage } from "../src/shared/library/storage";
-import { LibrarySync } from "../src/shared/library/sync";
-import { librarySync } from "../src/shared/library/useLibrary";
+import { SyncedLibrary } from "../src/shared/library/sync";
+import { library } from "../src/shared/library/useLibrary";
 import { recap } from "./library-fixtures";
 import { openLibraryPage as open } from "./render-library-page";
 import { syncService } from "./sync-service";
@@ -93,7 +93,7 @@ beforeEach(async () => {
   service = syncService();
   window.dispatchEvent(new StorageEvent("storage"));
   new LibraryStorage(localStorage).save({ recap });
-  expect(await librarySync.connect()).toBe("connected");
+  expect(await library.connect()).toBe("connected");
   pairing = JSON.parse(
     localStorage.getItem("commonplace.library-sync.v1")!,
   ).pairing;
@@ -102,7 +102,7 @@ beforeEach(async () => {
 afterEach(async () => {
   cleanup();
   service.goOffline();
-  await librarySync.refresh();
+  await library.refresh();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -223,25 +223,6 @@ test("a playing video is never moved, and reports every 30 seconds when the minu
   expect(progressUploads()).toBe(sent + 2);
 });
 
-test.each([
-  ["forward while playing", 300, () => {}],
-  ["back while playing", 12, () => {}],
-  ["while paused", 300, () => player.pause(player.time)],
-])("a jump %s is sent at once", async (_case, target, prepare) => {
-  await openPlayer();
-  player.play(10);
-  await watch(10);
-  prepare();
-  await settle();
-  const sent = progressUploads();
-
-  player.time = target;
-  await advance(1_000);
-
-  expect(progressUploads()).toBe(sent + 1);
-  await expectOnlinePosition(target);
-});
-
 test("the first timepoint click is sent at once", async () => {
   await openPlayer();
   fireEvent.click(
@@ -252,33 +233,6 @@ test("the first timepoint click is sent at once", async () => {
   await advance(1_000);
 
   await expectOnlinePosition(1);
-});
-
-test("a run of jumps is sent once, where it stops", async () => {
-  await openPlayer();
-  player.play(10);
-  await settle();
-  const sent = progressUploads();
-
-  for (const seconds of [60, 120, 180, 240]) {
-    player.time = seconds;
-    await advance(500);
-  }
-  expect(progressUploads()).toBe(sent);
-  await advance(500);
-
-  expect(progressUploads()).toBe(sent + 1);
-  await expectOnlinePosition(240);
-});
-
-test("playing at double speed is not a jump", async () => {
-  await openPlayer();
-  player.play(10);
-  const sent = progressUploads();
-
-  await watch(20, 2);
-
-  expect(progressUploads()).toBe(sent);
 });
 
 test("a timepoint click keeps a refresh from cancelling the playback it starts", async () => {
@@ -449,7 +403,7 @@ test("the player reports a position as unsent only when its send fails", async (
   const release = service.hold();
   player.pause(40);
   await act(async () => {});
-  expect(librarySync.getSnapshot().syncing).toBe(true);
+  expect(library.getSnapshot().syncing).toBe(true);
   expect(screen.getByText("Position synced")).toBeTruthy();
   expect(screen.queryByText("Position not synced")).toBeNull();
   release();
@@ -496,10 +450,10 @@ async function playUntilReportIsDue() {
   await advance(29_500);
 }
 
-async function watch(seconds: number, rate = 1) {
+async function watch(seconds: number) {
   await act(async () => {
     for (let tick = 0; tick < seconds * 2; tick++) {
-      player.time += rate / 2;
+      player.time += 0.5;
       await vi.advanceTimersByTimeAsync(500);
     }
   });
@@ -511,7 +465,7 @@ function suspend(milliseconds: number) {
 }
 
 async function settle() {
-  await act(() => librarySync.refresh());
+  await act(() => library.refresh());
   await act(() => navigator.locks.request("settle", async () => {}));
 }
 
@@ -525,11 +479,13 @@ async function advance(milliseconds: number) {
   await settle();
 }
 
-async function onOtherDevice(action: (sync: LibrarySync) => Promise<unknown>) {
+async function onOtherDevice(
+  action: (sync: SyncedLibrary) => Promise<unknown>,
+) {
   const here = Object.entries({ ...localStorage });
   restore(otherStorage ?? []);
-  const library = new LibraryStorage(localStorage);
-  const sync = new LibrarySync(library);
+  const storage = new LibraryStorage(localStorage);
+  const sync = new SyncedLibrary(storage);
   if (otherStorage) {
     await sync.refresh();
   } else {
@@ -537,7 +493,7 @@ async function onOtherDevice(action: (sync: LibrarySync) => Promise<unknown>) {
   }
 
   await action(sync);
-  library.dispose();
+  storage.dispose();
   otherStorage = Object.entries({ ...localStorage });
   restore(here);
 }

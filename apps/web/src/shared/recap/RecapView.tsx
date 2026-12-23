@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -8,7 +7,6 @@ import {
   type ReactNode,
 } from "react";
 import { useMediaQuery } from "../lib/useMediaQuery";
-import type { SavedRecap } from "../library/storage";
 import { SyncBanner, SyncIcon } from "../library/SyncStatus";
 import { ThemeSelect } from "../ui/ThemeSelect";
 import { TopBar } from "../ui/TopBar";
@@ -42,7 +40,7 @@ import {
   describePlayback,
   findActiveTime,
 } from "./timepoints";
-import type { PlaybackSync, Recap, SeekRequest } from "./types";
+import type { Recap, SavedPlayback, SeekRequest } from "./types";
 import { useFollowActivePoint } from "./useFollowActivePoint";
 import { useNotesResize } from "./useNotesResize";
 
@@ -53,9 +51,7 @@ type RecapViewProps = {
   callToAction?: ReactNode;
   nav?: ReactNode;
   recap: Recap;
-  savedRecap?: SavedRecap;
-  onPlaybackTime?: (seconds: number) => void;
-  playbackSync?: PlaybackSync;
+  playback: SavedPlayback;
 };
 
 export function RecapView({
@@ -63,20 +59,11 @@ export function RecapView({
   callToAction,
   nav,
   recap,
-  savedRecap,
-  onPlaybackTime,
-  playbackSync,
+  playback,
 }: RecapViewProps) {
-  const initialStartAt = useRef(savedRecap?.positionSeconds ?? 0);
+  const initialStartAt = useRef(playback.positionSeconds ?? 0);
   const [playbackSeconds, setPlaybackSeconds] = useState(
     initialStartAt.current,
-  );
-  const handlePlaybackTime = useCallback(
-    (seconds: number) => {
-      setPlaybackSeconds(seconds);
-      onPlaybackTime?.(seconds);
-    },
-    [onPlaybackTime],
   );
   const [savedLayout, setLayout] = useLayout();
   const isNarrow = useMediaQuery(NARROW_QUERY);
@@ -194,13 +181,13 @@ export function RecapView({
           <RecapPlayer
             allowFloating={layout === "reader"}
             isFloating={isPlayerFloating}
-            playbackSync={playbackSync}
+            playback={playback}
             seekRequest={seekRequest}
             startAtSeconds={initialStartAt.current}
             title={title}
             youtubeVideoId={recap.video.id}
             onFloatingChange={setIsPlayerFloating}
-            onPlaybackTime={handlePlaybackTime}
+            onTime={setPlaybackSeconds}
           >
             <PlaybackPanel
               activeTime={activeTime}
@@ -209,7 +196,7 @@ export function RecapView({
               layout={layout}
               onSeek={seekTo}
               playbackSeconds={playbackSeconds}
-              saved={Boolean(playbackSync)}
+              saved={Boolean(playback.sync)}
               timepoints={timepoints}
             />
           </RecapPlayer>
