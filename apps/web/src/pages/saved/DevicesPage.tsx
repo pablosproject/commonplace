@@ -14,7 +14,7 @@ import {
   SyncIcon,
   useSyncPresentation,
 } from "../../shared/library/SyncStatus";
-import { librarySync, useLibrarySync } from "../../shared/library/useLibrary";
+import { library, useLibrarySync } from "../../shared/library/useLibrary";
 import { ThemeSelect } from "../../shared/ui/ThemeSelect";
 import { TopBar, TopBarSpacer } from "../../shared/ui/TopBar";
 import { LibraryMain } from "./CollectionPage.styles";
@@ -64,7 +64,7 @@ export function DevicesPage() {
   async function enable() {
     setError("");
     setConnecting(true);
-    const result = await librarySync.connect();
+    const result = await library.connect();
     setConnecting(false);
     if (result !== "connected") {
       setError(
@@ -80,7 +80,7 @@ export function DevicesPage() {
     setRevealedPairing(undefined);
     setMessage("");
     try {
-      librarySync.disconnect();
+      library.disconnect();
     } catch {
       setError("Could not unlink. Browser storage is unavailable.");
     }
@@ -126,10 +126,7 @@ export function DevicesPage() {
           <Actions>
             {pairing ? (
               <>
-                <Button
-                  type="button"
-                  onClick={() => void librarySync.refresh()}
-                >
+                <Button type="button" onClick={() => void library.refresh()}>
                   Sync now
                 </Button>
                 <Button type="button" onClick={unlink}>

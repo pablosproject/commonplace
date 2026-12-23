@@ -9,7 +9,7 @@ import {
   PlayerSlot,
   ResizeHandle,
 } from "./RecapPlayer.styles";
-import type { PlaybackSync, SeekRequest } from "./types";
+import type { SavedPlayback, SeekRequest } from "./types";
 import { useFloatingPlayer } from "./useFloatingPlayer";
 import { useYouTubePlayer } from "./useYouTubePlayer";
 
@@ -18,8 +18,8 @@ type RecapPlayerProps = {
   children: ReactNode;
   isFloating: boolean;
   onFloatingChange: (isFloating: boolean) => void;
-  onPlaybackTime: (seconds: number) => void;
-  playbackSync?: PlaybackSync;
+  onTime: (seconds: number) => void;
+  playback: SavedPlayback;
   seekRequest: SeekRequest;
   startAtSeconds?: number;
   title: string;
@@ -31,8 +31,8 @@ export function RecapPlayer({
   children,
   isFloating,
   onFloatingChange,
-  onPlaybackTime,
-  playbackSync,
+  onTime,
+  playback,
   seekRequest,
   startAtSeconds = 0,
   title,
@@ -46,8 +46,8 @@ export function RecapPlayer({
   });
   useYouTubePlayer({
     elementId: playerElementId,
-    onPlaybackTime,
-    playbackSync,
+    onTime,
+    playback,
     seekRequest,
     startAtSeconds,
     videoId: youtubeVideoId,

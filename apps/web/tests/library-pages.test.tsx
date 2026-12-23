@@ -14,6 +14,7 @@ import { decodePreviewHash, type Recap } from "@commonplace/video-util";
 import { App } from "../src/App";
 import { loadSharedRecap, invalidateLink } from "../src/shared/sharing/api";
 import { LibraryStorage } from "../src/shared/library/storage";
+import type { SavedPlayback } from "../src/shared/recap/types";
 import {
   adminSource,
   expiresAt,
@@ -32,14 +33,12 @@ vi.mock("../src/shared/recap/RecapView", () => ({
     recap,
     actions,
     nav,
-    savedRecap,
-    onPlaybackTime,
+    playback,
   }: {
     recap: Recap;
     actions?: ReactNode;
     nav?: ReactNode;
-    savedRecap?: { positionSeconds?: number };
-    onPlaybackTime?: (seconds: number) => void;
+    playback: SavedPlayback;
   }) => (
     <>
       <header>
@@ -47,8 +46,8 @@ vi.mock("../src/shared/recap/RecapView", () => ({
         {actions}
       </header>
       <main
-        data-position={savedRecap?.positionSeconds ?? 0}
-        onClick={() => onPlaybackTime?.(120)}
+        data-position={playback.positionSeconds ?? 0}
+        onClick={() => playback.save(120)}
       >
         <h1>{recap.video.title}</h1>
         <p>{recap.abstract}</p>
@@ -306,7 +305,9 @@ test("failed writes report an error instead of changing the plus to a check", as
     throw new DOMException("Full", "QuotaExceededError");
   });
   fireEvent.click(screen.getByRole("button", { name: "Save in this browser" }));
-  expect(screen.getByRole("alert").textContent).toContain("Could not save");
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not save",
+  );
   expect(
     screen.queryByRole("button", { name: "Saved recap options" }),
   ).toBeNull();

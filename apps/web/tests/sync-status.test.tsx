@@ -28,7 +28,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("../src/shared/library/useLibrary", () => ({
   useLibrarySync: () => state.snapshot,
-  librarySync: { refresh: state.refresh },
+  library: { refresh: state.refresh },
 }));
 
 afterEach(() => {

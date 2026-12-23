@@ -21,7 +21,7 @@ const sync = vi.hoisted(() => ({
 }));
 vi.mock("../src/shared/library/useLibrary", () => ({
   useLibrarySync: sync.useLibrarySync,
-  librarySync: { refresh: vi.fn() },
+  library: { refresh: vi.fn() },
 }));
 
 afterEach(() => {

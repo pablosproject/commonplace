@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { LibraryStorage } from "../src/shared/library/storage";
-import { LibrarySync } from "../src/shared/library/sync";
+import { SyncedLibrary } from "../src/shared/library/sync";
 import { recap } from "./library-fixtures";
 import { syncService } from "./sync-service";
 
@@ -23,7 +23,7 @@ afterEach(() => {
 async function connectWithOneRecap() {
   const library = new LibraryStorage(localStorage);
   library.save({ recap });
-  await new LibrarySync(library).connect();
+  await new SyncedLibrary(library).connect();
   library.dispose();
 }
 
