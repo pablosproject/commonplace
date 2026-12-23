@@ -1,13 +1,7 @@
-import { useId } from "react";
 import { PositionStatus } from "../library/SyncStatus";
-import { usePopover } from "../ui/usePopover";
 import type { Layout } from "./LayoutSwitch";
 import {
   ChapterBar,
-  ChapterMenu,
-  ChapterMenuItem,
-  ChaptersButton,
-  ChaptersWrapper,
   ChapterSegment,
   ChapterTooltip,
   CurrentChapter,
@@ -47,8 +41,6 @@ export function PlaybackPanel({
   saved,
   timepoints,
 }: PlaybackPanelProps) {
-  const menu = usePopover();
-  const menuId = useId();
   const { chapter, activePoint, next } = describePlayback(
     chapters,
     timepoints,
@@ -102,39 +94,6 @@ export function PlaybackPanel({
             <CurrentChapter>{chapterLabel}</CurrentChapter>
           ) : null}
           {layout === "watch" ? nextButton : null}
-          {layout === "watch" ? (
-            <ChaptersWrapper ref={menu.wrapperRef}>
-              <ChaptersButton
-                ref={menu.triggerRef}
-                type="button"
-                aria-expanded={menu.open}
-                aria-controls={menu.open ? menuId : undefined}
-                onClick={() => menu.setOpen(!menu.open)}
-              >
-                Chapters
-              </ChaptersButton>
-              {menu.open ? (
-                <ChapterMenu id={menuId} aria-label="Chapters">
-                  {chapters.map((item) => (
-                    <li key={item.number}>
-                      <ChapterMenuItem
-                        type="button"
-                        aria-current={item === chapter ? "true" : undefined}
-                        data-popover={item === chapter ? true : undefined}
-                        onClick={() => {
-                          onSeek(item.start);
-                          menu.setOpen(false);
-                          menu.triggerRef.current?.focus();
-                        }}
-                      >
-                        <span>{formatTime(item.start)}</span> {item.title}
-                      </ChapterMenuItem>
-                    </li>
-                  ))}
-                </ChapterMenu>
-              ) : null}
-            </ChaptersWrapper>
-          ) : null}
         </PlaybackRow>
       </Progress>
 

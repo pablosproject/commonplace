@@ -12,6 +12,7 @@ import type { SavedRecap } from "../library/storage";
 import { SyncBanner, SyncIcon } from "../library/SyncStatus";
 import { ThemeSelect } from "../ui/ThemeSelect";
 import { TopBar } from "../ui/TopBar";
+import { ChapterNav } from "./ChapterNav";
 import { ChapterSection } from "./ChapterSection";
 import { LayoutSwitch, useLayout, type Layout } from "./LayoutSwitch";
 import { PlaybackPanel } from "./PlaybackPanel";
@@ -35,7 +36,12 @@ import {
   VideoColumn,
   WatchLink,
 } from "./RecapView.styles";
-import { buildChapters, collectTimepoints, findActiveTime } from "./timepoints";
+import {
+  buildChapters,
+  collectTimepoints,
+  describePlayback,
+  findActiveTime,
+} from "./timepoints";
 import type { PlaybackSync, Recap, SeekRequest } from "./types";
 import { useFollowActivePoint } from "./useFollowActivePoint";
 import { useNotesResize } from "./useNotesResize";
@@ -115,6 +121,11 @@ export function RecapView({
   }, [title]);
 
   const activeTime = findActiveTime(timepoints, playbackSeconds);
+  const currentChapter = describePlayback(
+    chapters,
+    timepoints,
+    activeTime,
+  ).chapter;
   const notesScrollRef = useRef<HTMLDivElement>(null);
   const skipFollowTo = useFollowActivePoint(notesScrollRef, activeTime);
   const videoUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(recap.video.id)}`;
@@ -206,6 +217,11 @@ export function RecapView({
         </VideoColumn>
 
         <NotesColumn>
+          <ChapterNav
+            chapters={chapters}
+            current={currentChapter}
+            onSeek={seekTo}
+          />
           <NotesScroll ref={notesScrollRef}>
             {layout === "watch" ? intro : null}
             {layout === "reader" ? intro : null}
