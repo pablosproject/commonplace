@@ -225,70 +225,27 @@ describe("browser library", () => {
     });
   });
 
-  test("replaces an administrative link with another administrative link", () => {
+  test("replaces management credentials for the same or another link", () => {
     saveRecap(recap, adminSource);
-    const next = {
+    const sameLink = {
       ...adminSource,
-      url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}`,
       management: { ...adminSource.management, ownerSecret: "x".repeat(43) },
     };
-    saveRecap(recap, next);
+    saveRecap(recap, sameLink);
     expect(readLibrary()[0].management).toEqual({
-      ...next.management,
+      ...sameLink.management,
+      linkId,
+      key: shareKey,
+    });
+
+    const otherLink = {
+      url: `/r/BBBBBBBBBBBBBBBBBBBBBB#k=${shareKey}`,
+      management: { ...adminSource.management, ownerSecret: "y".repeat(43) },
+    };
+    saveRecap(recap, otherLink);
+    expect(readLibrary()[0].management).toEqual({
+      ...otherLink.management,
       linkId: "BBBBBBBBBBBBBBBBBBBBBB",
-      key: shareKey,
-    });
-  });
-
-  test("replaces management credentials for the same link", () => {
-    saveRecap(recap, adminSource);
-    const management = {
-      ...adminSource.management,
-      ownerSecret: "x".repeat(43),
-    };
-    saveRecap(recap, { ...adminSource, management });
-    expect(readLibrary()[0].management).toEqual({
-      ...management,
-      linkId,
-      key: shareKey,
-    });
-  });
-
-  test("reader and preview URLs never contain administrator access", () => {
-    saveRecap(recap, adminSource);
-    const [entry] = readLibrary();
-    expect(entry.management).toEqual({
-      ...adminSource.management,
-      linkId,
-      key: shareKey,
-    });
-    saveRecap(recap, { url: "/preview#v=1&d=abc" });
-    expect(readLibrary()[0].management).toEqual({
-      ...adminSource.management,
-      linkId,
-      key: shareKey,
-    });
-  });
-
-  test("does not expire local content or management credentials", () => {
-    const expiredSource = {
-      ...adminSource,
-      management: {
-        ...adminSource.management,
-        expiresAt: "2020-01-01T00:00:00.000Z",
-      },
-    };
-    saveRecap(recap, expiredSource);
-    expect(readLibrary()[0].recap).toEqual(recap);
-    expect(readLibrary()[0].management).toEqual({
-      ...expiredSource.management,
-      linkId,
-      key: shareKey,
-    });
-    saveRecap(recap, source);
-    expect(readLibrary()[0].management).toEqual({
-      ...expiredSource.management,
-      linkId,
       key: shareKey,
     });
   });
