@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Made `validate`, `encode` and `link` reject a recap whose section starts or points within a section go back in time, or whose timepoints are past `video.duration.seconds`, naming each field.
+
 ### Changed
 
 - Made short-link encryption use the encryption helper now shared with web library sync, with no change to the link format; an invalid key is now reported as `Invalid encryption key`.

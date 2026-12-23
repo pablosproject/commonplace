@@ -89,6 +89,7 @@ The decoded payload is a recap object shared by the CLI and web app.
 
 - **Source of truth:** the shape schema and full recap validity module in `packages/video-util/src/recap.ts`.
 - **CLI validation:** `packages/commonplace-cli` imports and bundles `@commonplace/video-util`, so it validates with the same full recap validity module before encoding. The CLI package version is the validation boundary; no generated JSON Schema is shipped for runtime validation.
+- **CLI-only timeline checks:** before encoding, the CLI also rejects a recap whose sections start out of order, whose points within a section go back in time, or whose timepoints are past `video.duration.seconds` when it is set. Equal timestamps are allowed. The shared schema does not check these, so links already shared keep opening in the web app.
 
 Every object is strict: unknown properties are rejected.
 
