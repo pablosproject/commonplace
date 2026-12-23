@@ -3,6 +3,7 @@ import type { Layout } from "./LayoutSwitch";
 import {
   ChapterBar,
   ChapterSegment,
+  ChapterTooltip,
   CurrentChapter,
   NextButton,
   NextLabel,
@@ -48,6 +49,7 @@ export function PlaybackPanel({
   const chapterLabel = chapter
     ? `Chapter ${chapter.number} of ${chapters.length} · ${chapter.title}`
     : null;
+  const barEnd = chapters.at(-1)?.end ?? 0;
 
   const nextButton = next ? (
     <NextButton type="button" onClick={() => onSeek(next.seconds)}>
@@ -72,8 +74,14 @@ export function PlaybackPanel({
               data-state={segmentState(item, chapter)}
               onClick={() => onSeek(item.start)}
               aria-label={`Jump to chapter ${item.number}: ${item.title}`}
-              title={item.title}
-            />
+            >
+              <ChapterTooltip
+                aria-hidden="true"
+                data-align={item.start + item.end > barEnd ? "end" : "start"}
+              >
+                {item.title}
+              </ChapterTooltip>
+            </ChapterSegment>
           ))}
         </ChapterBar>
         <PlaybackRow>

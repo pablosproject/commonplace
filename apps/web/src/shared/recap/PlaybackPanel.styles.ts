@@ -12,6 +12,7 @@ export const ChapterBar = styled.div`
 `;
 
 export const ChapterSegment = styled.button`
+  position: relative;
   flex-basis: 0;
   min-width: 6px;
   padding: 8px 0;
@@ -41,6 +42,43 @@ export const ChapterSegment = styled.button`
     outline: 2px solid var(--accent);
     outline-offset: 2px;
     border-radius: 4px;
+  }
+
+  &:focus-visible > span {
+    display: block;
+  }
+
+  @media (hover: hover) {
+    &:hover > span {
+      display: block;
+    }
+  }
+`;
+
+export const ChapterTooltip = styled.span`
+  position: absolute;
+  bottom: calc(100% + 4px);
+  z-index: 10;
+  display: none;
+  max-width: min(320px, 80vw);
+  overflow: hidden;
+  padding: 6px 10px;
+  border: 1px solid var(--border-control);
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+
+  &[data-align="start"] {
+    left: 0;
+  }
+
+  &[data-align="end"] {
+    right: 0;
   }
 `;
 

@@ -174,6 +174,8 @@ export const CallToAction = styled.div`
 export const NotesColumn = styled.main`
   grid-area: notes;
   position: relative;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
 
@@ -185,8 +187,9 @@ export const NotesColumn = styled.main`
 
 export const NotesScroll = styled.div`
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
-  height: 100%;
+  min-height: 0;
   overflow-y: auto;
 
   ${RecapShell}[data-layout="reader"] & {
@@ -196,7 +199,11 @@ export const NotesScroll = styled.div`
 
   ${RecapShell}[data-layout="watch"] & {
     gap: 32px;
-    padding: 48px 28px 64px;
+    padding: 0 28px 64px;
+  }
+
+  ${RecapShell}[data-layout="watch"] & > :first-child {
+    margin-top: 48px;
   }
 
   @media (max-width: 980px) {
@@ -204,6 +211,10 @@ export const NotesScroll = styled.div`
       height: auto;
       overflow: visible;
       padding: 24px 16px 48px;
+    }
+
+    ${RecapShell}[data-layout] & > :first-child {
+      margin-top: 0;
     }
   }
 `;
