@@ -31,16 +31,6 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Verify audit project access
-        env:
-          GH_TOKEN: ${{ secrets.AUDIT_PROJECT_TOKEN }}
-        run: |
-          gh --version
-          gh api user --jq .login
-          gh api graphql \
-            -f query='query { user(login: "pablosproject") { projectV2(number: 5) { title } } }' \
-            --jq '.data.user.projectV2.title // error("Project 5 is not accessible")'
-
       - name: Schedule audit issues
         run: node scripts/schedule-audits.ts
         env:

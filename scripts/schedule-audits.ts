@@ -120,6 +120,12 @@ function queueBatch(
     throw new Error("Configure the AUDIT_PROJECT_TOKEN repository secret.");
   }
 
+  const projectEnv = { GH_TOKEN: projectToken };
+  const login = run("gh", ["api", "user", "--jq", ".login"], projectEnv);
+  if (login !== owner) {
+    throw new Error(`AUDIT_PROJECT_TOKEN must authenticate as ${owner}.`);
+  }
+
   const projectName = run(
     "gh",
     [
@@ -127,13 +133,13 @@ function queueBatch(
       "view",
       project,
       "--owner",
-      owner,
+      "@me",
       "--format",
       "json",
       "--jq",
       ".title",
     ],
-    { GH_TOKEN: projectToken },
+    projectEnv,
   );
   let pending = false;
 
@@ -163,7 +169,7 @@ function queueBatch(
         "--jq",
         `.projectItems[] | select(.title == ${JSON.stringify(projectName)}) | (.status.name // "unset")`,
       ],
-      { GH_TOKEN: projectToken },
+      projectEnv,
     );
 
     if (status && status !== "unset") {
@@ -178,10 +184,8 @@ function queueBatch(
     if (!status) {
       run(
         "gh",
-        ["project", "item-add", project, "--owner", owner, "--url", url],
-        {
-          GH_TOKEN: projectToken,
-        },
+        ["project", "item-add", project, "--owner", "@me", "--url", url],
+        projectEnv,
       );
     }
 
@@ -192,7 +196,7 @@ function queueBatch(
         "item-edit",
         project,
         "--owner",
-        owner,
+        "@me",
         "--url",
         url,
         "--field",
@@ -200,7 +204,7 @@ function queueBatch(
         "--value",
         "Ready for agent",
       ],
-      { GH_TOKEN: projectToken },
+      projectEnv,
     );
     pending = true;
     console.log(`Ready for agent: ${url}`);
