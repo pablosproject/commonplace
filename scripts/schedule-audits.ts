@@ -120,27 +120,29 @@ function queueBatch(
     throw new Error("Configure the AUDIT_PROJECT_TOKEN repository secret.");
   }
 
-  const projectEnv = { GH_TOKEN: projectToken };
-  const login = run("gh", ["api", "user", "--jq", ".login"], projectEnv);
-  if (login !== owner) {
-    throw new Error(`AUDIT_PROJECT_TOKEN must authenticate as ${owner}.`);
+  const [login, projectId, statusFieldId, readyOptionId] = projectApi(
+    projectToken,
+    `query($number: Int!) {
+      viewer {
+        login
+        projectV2(number: $number) {
+          id
+          field(name: "Status") {
+            ... on ProjectV2SingleSelectField { id options { id name } }
+          }
+        }
+      }
+    }`,
+    `.data.viewer | [.login, .projectV2.id, .projectV2.field.id,
+      (.projectV2.field.options[]? | select(.name == "Ready for agent") | .id)] | @tsv`,
+    ["-F", `number=${project}`],
+  ).split("\t");
+  if (login !== owner || !projectId || !statusFieldId || !readyOptionId) {
+    throw new Error(
+      `Cannot find the audit board and its Ready for agent status for ${owner}.`,
+    );
   }
 
-  const projectName = run(
-    "gh",
-    [
-      "project",
-      "view",
-      project,
-      "--owner",
-      "@me",
-      "--format",
-      "json",
-      "--jq",
-      ".title",
-    ],
-    projectEnv,
-  );
   let pending = false;
 
   for (const kind of auditKinds) {
@@ -158,21 +160,38 @@ function queueBatch(
     const url = existing
       ? `https://github.com/${repository}/issues/${existing.number}`
       : createIssue(kind, range);
-    const status = run(
-      "gh",
-      [
-        "issue",
-        "view",
-        url,
-        "--json",
-        "projectItems",
-        "--jq",
-        `.projectItems[] | select(.title == ${JSON.stringify(projectName)}) | (.status.name // "unset")`,
-      ],
-      projectEnv,
+    const issueRows = projectApi(
+      projectToken,
+      `query($url: URI!, $endCursor: String) {
+        resource(url: $url) {
+          ... on Issue {
+            id
+            projectItems(first: 100, after: $endCursor, includeArchived: true) {
+              nodes {
+                id
+                project { id }
+                fieldValueByName(name: "Status") {
+                  ... on ProjectV2ItemFieldSingleSelectValue { name }
+                }
+              }
+              pageInfo { hasNextPage endCursor }
+            }
+          }
+        }
+      }`,
+      `.data.resource | [.id, (.projectItems.nodes[]? |
+        select(.project.id == ${JSON.stringify(projectId)}) |
+        .id, .fieldValueByName.name)] | @tsv`,
+      ["--paginate", "-f", `url=${url}`],
     );
+    const rows = issueRows.split("\n").map((row) => row.split("\t"));
+    const issueId = rows[0]?.[0];
+    const [, existingItemId, status] = rows.find((row) => row[1]) ?? [];
+    if (!issueId) {
+      throw new Error(`Cannot find the audit issue: ${url}`);
+    }
 
-    if (status && status !== "unset") {
+    if (status) {
       pending ||= [
         "Ready for agent",
         "In progress",
@@ -181,30 +200,38 @@ function queueBatch(
       continue;
     }
 
-    if (!status) {
-      run(
-        "gh",
-        ["project", "item-add", project, "--owner", "@me", "--url", url],
-        projectEnv,
+    const itemId =
+      existingItemId ||
+      projectApi(
+        projectToken,
+        `mutation($project: ID!, $issue: ID!) {
+        addProjectV2ItemById(input: {projectId: $project, contentId: $issue}) {
+          item { id }
+        }
+      }`,
+        '.data.addProjectV2ItemById.item.id // error("Missing project item ID")',
+        ["-f", `project=${projectId}`, "-f", `issue=${issueId}`],
       );
-    }
 
-    run(
-      "gh",
+    projectApi(
+      projectToken,
+      `mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+        updateProjectV2ItemFieldValue(input: {
+          projectId: $project, itemId: $item, fieldId: $field,
+          value: {singleSelectOptionId: $option}
+        }) { projectV2Item { id } }
+      }`,
+      '.data.updateProjectV2ItemFieldValue.projectV2Item.id // error("Missing updated project item ID")',
       [
-        "project",
-        "item-edit",
-        project,
-        "--owner",
-        "@me",
-        "--url",
-        url,
-        "--field",
-        "Status",
-        "--value",
-        "Ready for agent",
+        "-f",
+        `project=${projectId}`,
+        "-f",
+        `item=${itemId}`,
+        "-f",
+        `field=${statusFieldId}`,
+        "-f",
+        `option=${readyOptionId}`,
       ],
-      projectEnv,
     );
     pending = true;
     console.log(`Ready for agent: ${url}`);
@@ -233,6 +260,16 @@ function createIssue(kind: AuditKind, { from, to }: AuditRange) {
     "--body",
     body,
   ]);
+}
+
+function projectApi(token: string, query: string, jq: string, args: string[]) {
+  return run(
+    "gh",
+    ["api", "graphql", "-f", `query=${query}`, "--jq", jq, ...args],
+    {
+      GH_TOKEN: token,
+    },
+  );
 }
 
 function run(command: string, args: string[], env?: Record<string, string>) {
